@@ -6,7 +6,7 @@
 
 ## Ringkasan
 
-ITU eSTOR kini mempunyai aliran produksi terlindung untuk pendaftaran item, Barang Masuk, pengiraan stok semasa, sejarah transaksi dan pembatalan transaksi. Frontend GitHub Pages menggunakan sesi Supabase; Worker mengesahkan identiti serta peranan melalui `USERS` sebelum membaca atau menulis Google Sheets.
+ITU eSTOR kini mempunyai aliran produksi terlindung untuk pendaftaran item, Barang Masuk, pengiraan stok semasa, sejarah transaksi dan pembatalan transaksi. Frontend GitHub Pages menggunakan Google Sign-In dan token sesi eSTOR; Worker mengesahkan identiti serta peranan melalui `USERS` sebelum membaca atau menulis Google Sheets.
 
 Sistem belum dilepaskan secara rasmi kepada pegawai stor. Empat tab kategori legasi kekal sebagai sistem operasi sehingga rekonsiliasi akhir dan tarikh go-live dipersetujui.
 
@@ -18,7 +18,7 @@ Sistem belum dilepaskan secara rasmi kepada pegawai stor. Empat tab kategori leg
 | Frontend | <https://itumelaka.github.io/ituestor/> |
 | Worker API | <https://ituestor-api.itumelaka.workers.dev> |
 | Version ID Worker | `4465e0f1-4687-4e48-82a2-2e710e5b6dfc` |
-| Supabase | `ITU eSTOR` / `tzsykhjfhmctasjscwch` |
+| Log masuk | Google Identity Services terus ke Worker (Supabase tidak lagi digunakan) |
 | Persekitaran Worker | `production` |
 | Jumlah item produksi | 130 |
 
@@ -53,7 +53,7 @@ Sistem belum dilepaskan secara rasmi kepada pegawai stor. Empat tab kategori leg
 | Tambah Stok melalui pintasan | Ya | Ya | Ya | Tidak |
 | Batalkan transaksi `SAH` | Ya | Ya | Tidak | Tidak |
 
-Semua akses memerlukan token Supabase sah, e-mel sepadan dalam `USERS`, `STATUS = AKTIF` dan peranan yang dibenarkan.
+Semua akses memerlukan token sesi eSTOR sah, e-mel sepadan dalam `USERS`, `STATUS = AKTIF` dan peranan yang dibenarkan.
 
 ## Tingkah laku data produksi
 
@@ -97,7 +97,7 @@ Selepas pembatalan, stok Bateri D kembali kepada 0, nilai kembali kepada RM0.00,
 - Suite Barang Masuk ringkas: **68/68 lulus**.
 - Suite akhir sejarah/pembatalan transaksi: **82/82 lulus**.
 - Semakan TypeScript, sintaks JavaScript, Wrangler dry-run dan `git diff --check` lulus.
-- Ujian automatik menggunakan mock Supabase dan Google Sheets; tiada penulisan produksi dilakukan oleh suite.
+- Ujian automatik menggunakan mock Google dan Google Sheets; tiada penulisan produksi dilakukan oleh suite.
 
 ## Peralihan go-live
 

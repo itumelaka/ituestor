@@ -11,8 +11,11 @@ const API_BASE_URL = LOCAL_HOSTS.has(window.location.hostname)
   ? `${window.location.protocol}//${window.location.hostname}:8787`
   : "https://ituestor-api.itumelaka.workers.dev";
 const API_URL = `${API_BASE_URL}/api/items`;
-const SUPABASE_URL = "https://tzsykhjfhmctasjscwch.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_6CTHYsBbnzVVq-E9jj7UWw_xDkr2axy";
+// Client ID OAuth jenis "Web application" daripada Google Cloud Console.
+// Mesti sama dengan GOOGLE_CLIENT_ID dalam worker/wrangler.jsonc.
+const GOOGLE_CLIENT_ID = "868566462884-unkskc9uis0hhs226s7qq0olu421b8ku.apps.googleusercontent.com";
+const SESSION_STORAGE_KEY = "ituestor.session.v1";
+const SESSION_EXPIRY_MARGIN_MS = 60 * 1000;
 const chartColors = ["#2777c7", "#51a83c", "#ffc313", "#ed4938", "#8a62b8", "#40a5af"];
 const itemCategoryPrefixes = {
   "ALAT TULIS": "AT-",
@@ -27,7 +30,8 @@ let lastFocusedItem = null;
 let openedItemId = "";
 let inventoryRequest = null;
 let inventoryLoaded = false;
-let supabaseClient = null;
+let authClient = null;
+let googleButtonRendered = false;
 let accessRequest = null;
 let accessGranted = false;
 let currentSession = null;
@@ -555,7 +559,7 @@ async function submitCancellation(event) {
     setCancellationState("error", "Peranan anda tidak dibenarkan membatalkan transaksi.");
     return;
   }
-  const { data, error } = await supabaseClient.auth.getSession();
+  const { data, error } = await authClient.auth.getSession();
   if (error || !data.session?.access_token) {
     showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
     return;
@@ -758,7 +762,7 @@ async function submitIncomingTransaction(event) {
 
   let session;
   try {
-    const result = await supabaseClient.auth.getSession();
+    const result = await authClient.auth.getSession();
     if (result.error || !result.data.session?.access_token) {
       showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
       return;
@@ -947,7 +951,7 @@ async function submitOutgoingTransaction(event) {
 
   let session;
   try {
-    const result = await supabaseClient.auth.getSession();
+    const result = await authClient.auth.getSession();
     if (result.error || !result.data.session?.access_token) {
       showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
       return;
@@ -1110,7 +1114,7 @@ async function submitCreateItem(event) {
 
   let session;
   try {
-    const result = await supabaseClient.auth.getSession();
+    const result = await authClient.auth.getSession();
     if (result.error || !result.data.session?.access_token) {
       showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
       return;
@@ -1583,7 +1587,7 @@ async function submitItemEdit(event) {
   elements.closeEditItem.disabled = true;
   setItemEditState("loading", "Menyimpan dan mengesahkan perubahan…");
   try {
-    const { data, error } = await supabaseClient.auth.getSession();
+    const { data, error } = await authClient.auth.getSession();
     if (error || !data.session?.access_token) {
       showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
       return;
@@ -1651,7 +1655,7 @@ async function submitItemLifecycle(event) {
   elements.closeItemLifecycle.disabled = true;
   setItemLifecycleState("loading", "Mengemas kini status dan merekod audit…");
   try {
-    const { data, error } = await supabaseClient.auth.getSession();
+    const { data, error } = await authClient.auth.getSession();
     if (error || !data.session?.access_token) {
       showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
       return;
@@ -1711,16 +1715,6 @@ function setAuthState(state, message) {
   elements.authRetry.hidden = state !== "error";
 }
 
-function redirectUrl() {
-  if (window.location.hostname === "itumelaka.github.io") {
-    return "https://itumelaka.github.io/ituestor/";
-  }
-  const path = window.location.pathname.endsWith("/")
-    ? window.location.pathname
-    : window.location.pathname.slice(0, window.location.pathname.lastIndexOf("/") + 1);
-  return `${window.location.origin}${path}`;
-}
-
 function hasOAuthParameters() {
   const parameters = new URLSearchParams(window.location.search);
   return ["code", "error", "error_code", "error_description"].some((key) => parameters.has(key)) ||
@@ -1768,9 +1762,7 @@ function showSignedOut(message = "Sila log masuk untuk meneruskan.") {
   document.body.className = "auth-signed-out";
   elements.userProfile.hidden = true;
   elements.userManagementNav.hidden = true;
-  elements.googleLogin.disabled = false;
   elements.googleLogin.hidden = false;
-  elements.googleLogin.textContent = "Log masuk dengan Google";
   elements.authLogout.hidden = true;
   elements.authRetry.textContent = "Cuba lagi";
   setAuthState("signed-out", message);
@@ -1981,8 +1973,8 @@ async function loadTransactionsData(accessToken) {
 }
 
 async function refreshTransactionsData() {
-  if (!supabaseClient || !accessGranted) return false;
-  const { data, error } = await supabaseClient.auth.getSession();
+  if (!authClient || !accessGranted) return false;
+  const { data, error } = await authClient.auth.getSession();
   if (error || !data.session?.access_token) {
     showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
     return false;
@@ -1991,33 +1983,133 @@ async function refreshTransactionsData() {
   return await ensureTransactionsData(data.session.access_token);
 }
 
-async function signInWithGoogle() {
-  if (!supabaseClient) {
-    setAuthState("error", "Perkhidmatan log masuk tidak dapat dimulakan.");
-    return;
-  }
-  elements.googleLogin.disabled = true;
-  setAuthState("loading", "Membuka log masuk Google…");
+function readStoredSession() {
   try {
-    const { error } = await supabaseClient.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: redirectUrl() }
-    });
-    if (error) throw error;
-  } catch (error) {
-    console.error("Log masuk Google gagal dimulakan.");
-    elements.googleLogin.disabled = false;
-    setAuthState("error", "Log masuk Google tidak dapat dimulakan. Sila cuba lagi.");
+    const session = JSON.parse(window.localStorage.getItem(SESSION_STORAGE_KEY) || "null");
+    const expiresAt = Date.parse(session?.expires_at || "");
+    if (!session?.access_token || !Number.isFinite(expiresAt) || expiresAt - SESSION_EXPIRY_MARGIN_MS <= Date.now()) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return session;
+  } catch {
+    return null;
   }
 }
 
+function createAuthClient() {
+  const listeners = new Set();
+  const emit = (event, session) => listeners.forEach((listener) => listener(event, session));
+  return {
+    auth: {
+      async getSession() {
+        return { data: { session: readStoredSession() }, error: null };
+      },
+      onAuthStateChange(listener) {
+        listeners.add(listener);
+      },
+      async exchangeGoogleCredential(credential) {
+        const response = await fetch(`${API_BASE_URL}/auth/google`, {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ credential })
+        });
+        let body = {};
+        try { body = await response.json(); } catch { /* Gunakan mesej selamat lalai. */ }
+        if (!response.ok || body.success !== true || !body.token || !body.user) {
+          const error = new Error(body.error || `HTTP ${response.status}`);
+          error.code = body.error || "";
+          throw error;
+        }
+        const session = {
+          access_token: body.token,
+          expires_at: body.expiresAt,
+          user: {
+            email: body.user.email,
+            user_metadata: { full_name: body.user.nama, picture: body.user.picture || "" }
+          }
+        };
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+        emit("SIGNED_IN", session);
+        return session;
+      },
+      async signOut() {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        try { window.google?.accounts?.id?.disableAutoSelect(); } catch { /* Abaikan. */ }
+        emit("SIGNED_OUT", null);
+        return { error: null };
+      }
+    }
+  };
+}
+
+function googleSignInErrorMessage(code) {
+  const messages = {
+    EMAIL_REQUIRED: "Akaun Google ini tidak mempunyai e-mel yang disahkan.",
+    INVALID_TOKEN: "Log masuk Google tidak dapat disahkan. Sila cuba lagi.",
+    AUTH_CONFIG_ERROR: "Konfigurasi log masuk pelayan belum lengkap. Hubungi pentadbir eSTOR.",
+    AUTH_SERVICE_ERROR: "Perkhidmatan pengesahan Google tidak tersedia. Cuba sebentar lagi."
+  };
+  return messages[code] || "Log masuk Google tidak berjaya. Sila cuba lagi.";
+}
+
+async function handleGoogleCredential(response) {
+  if (!authClient || !response?.credential) {
+    showSignedOut("Log masuk Google tidak berjaya. Sila cuba lagi.");
+    return;
+  }
+  setAuthState("loading", "Mengesahkan akaun Google…");
+  try {
+    await authClient.auth.exchangeGoogleCredential(response.credential);
+  } catch (error) {
+    console.error("Log masuk Google gagal disahkan.");
+    showSignedOut(googleSignInErrorMessage(error?.code));
+  }
+}
+
+function waitForGoogleIdentity(timeoutMs = 10000) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const check = () => {
+      if (window.google?.accounts?.id) resolve(true);
+      else if (Date.now() - started >= timeoutMs) resolve(false);
+      else window.setTimeout(check, 100);
+    };
+    check();
+  });
+}
+
+function renderGoogleButton() {
+  if (googleButtonRendered) return;
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredential,
+    auto_select: false,
+    cancel_on_tap_outside: true,
+    context: "signin",
+    ux_mode: "popup",
+    itp_support: true
+  });
+  window.google.accounts.id.renderButton(elements.googleLogin, {
+    type: "standard",
+    theme: "outline",
+    size: "large",
+    text: "signin_with",
+    shape: "pill",
+    logo_alignment: "left",
+    locale: "ms",
+    width: 280
+  });
+  googleButtonRendered = true;
+}
+
 async function signOut() {
-  if (!supabaseClient) return;
+  if (!authClient) return;
   elements.logoutButton.disabled = true;
   elements.logoutButton.textContent = "Sedang keluar…";
   let error = null;
   try {
-    ({ error } = await supabaseClient.auth.signOut());
+    ({ error } = await authClient.auth.signOut());
   } catch (signOutError) {
     error = signOutError;
   }
@@ -2033,42 +2125,34 @@ async function signOut() {
 
 async function initializeAuth() {
   setAuthState("loading", "Menyemak sesi anda…");
-  if (!window.supabase || typeof window.supabase.createClient !== "function") {
-    setAuthState("error", "Perkhidmatan log masuk gagal dimuatkan. Semak sambungan dan cuba lagi.");
+  if (GOOGLE_CLIENT_ID.startsWith("GANTI_")) {
+    setAuthState("error", "Konfigurasi log masuk Google belum lengkap. Hubungi pentadbir eSTOR.");
     return;
   }
-  if (!supabaseClient) {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true
-      }
-    });
-    supabaseClient.auth.onAuthStateChange((_event, session) => {
+  if (!authClient) {
+    authClient = createAuthClient();
+    authClient.auth.onAuthStateChange((_event, session) => {
       if (session) checkApplicationAccess(session);
       else showSignedOut();
     });
   }
-  try {
-    const { data, error } = await supabaseClient.auth.getSession();
-    if (error) throw error;
-    if (data.session) checkApplicationAccess(data.session);
-    else {
-      const oauthError = new URLSearchParams(window.location.search).has("error") ||
-        /(?:^#|&)error=/.test(window.location.hash);
-      if (oauthError) {
-        cleanOAuthUrl();
-        showSignedOut("Log masuk Google tidak berjaya. Sila cuba lagi.");
-      } else {
-        showSignedOut();
-      }
-    }
-  } catch (error) {
-    console.error("Sesi pengguna gagal dipulihkan.");
-    cleanOAuthUrl();
-    setAuthState("error", "Sesi anda tidak dapat disemak. Sila cuba lagi.");
+  cleanOAuthUrl();
+  const { data } = await authClient.auth.getSession();
+  if (data.session) {
+    checkApplicationAccess(data.session);
   }
+  const googleReady = await waitForGoogleIdentity();
+  if (!googleReady) {
+    if (!data.session) setAuthState("error", "Perkhidmatan log masuk Google gagal dimuatkan. Semak sambungan dan cuba lagi.");
+    return;
+  }
+  try {
+    renderGoogleButton();
+  } catch {
+    if (!data.session) setAuthState("error", "Log masuk Google tidak dapat dimulakan. Sila cuba lagi.");
+    return;
+  }
+  if (!data.session) showSignedOut();
 }
 
 function ensureInventoryData(accessToken) {
@@ -2136,8 +2220,8 @@ async function loadDashboardData(accessToken) {
 }
 
 async function refreshInventoryData() {
-  if (!supabaseClient || !accessGranted) return;
-  const { data, error } = await supabaseClient.auth.getSession();
+  if (!authClient || !accessGranted) return;
+  const { data, error } = await authClient.auth.getSession();
   if (error || !data.session?.access_token) {
     showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
     return;
@@ -2147,8 +2231,8 @@ async function refreshInventoryData() {
 }
 
 async function retryInventoryData() {
-  if (!supabaseClient || !accessGranted) return;
-  const { data, error } = await supabaseClient.auth.getSession();
+  if (!authClient || !accessGranted) return;
+  const { data, error } = await authClient.auth.getSession();
   if (error || !data.session?.access_token) {
     showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
     return;
@@ -2355,7 +2439,6 @@ elements.cancelTransactionModal.addEventListener("click", (event) => {
   if (event.target === elements.cancelTransactionModal) closeCancellationDialog();
 });
 elements.cancelTransactionForm.addEventListener("submit", submitCancellation);
-elements.googleLogin.addEventListener("click", signInWithGoogle);
 elements.logoutButton.addEventListener("click", signOut);
 elements.authLogout.addEventListener("click", signOut);
 [
@@ -2369,7 +2452,7 @@ elements.authRetry.addEventListener("click", () => {
     signOut();
   } else if (authRetryMode === "access" && currentSession) {
     checkApplicationAccess(currentSession);
-  } else if (!window.supabase) {
+  } else if (!window.google?.accounts?.id) {
     window.location.reload();
   } else {
     initializeAuth();

@@ -1,6 +1,6 @@
 # ITU eSTOR
 
-ITU eSTOR ialah sistem pengurusan stok dan bekalan Institut Teknologi Unggas. Frontend PWA diterbitkan melalui GitHub Pages, identiti Google disahkan oleh Supabase Auth, Cloudflare Worker menguatkuasakan kebenaran aplikasi, dan Google Sheets Native menyimpan data operasi.
+ITU eSTOR ialah sistem pengurusan stok dan bekalan Institut Teknologi Unggas. Frontend PWA diterbitkan melalui GitHub Pages, identiti Google disahkan terus oleh Worker melalui Google Identity Services, Cloudflare Worker menguatkuasakan kebenaran aplikasi, dan Google Sheets Native menyimpan data operasi.
 
 ## Pautan produksi
 
@@ -18,10 +18,10 @@ ITU eSTOR ialah sistem pengurusan stok dan bekalan Institut Teknologi Unggas. Fr
 ```text
 GitHub Pages + PWA
         |
-        | Google OAuth / sesi Supabase
+        | Google ID token -> POST /auth/google -> token sesi eSTOR (12 jam)
         v
 Cloudflare Worker
-        |-- sahkan token melalui Supabase /auth/v1/user
+        |-- sahkan Google ID token (JWKS Google) dan token sesi HS256
         |-- semak EMAIL, STATUS dan ROLE dalam USERS
         |-- validasi, pengiraan, idempotensi dan audit
         |-- panggil relay Google Apps Script bertandatangan untuk e-mel kelulusan

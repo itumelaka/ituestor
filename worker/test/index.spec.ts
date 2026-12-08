@@ -16,15 +16,92 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 const TEST_SERVICE_ACCOUNT_EMAIL = "worker-test@example.invalid";
 const TEST_PRIVATE_KEY_ID = "test-key-id";
 const TEST_GOOGLE_ACCESS_TOKEN = "test-google-access-token";
-const TEST_SUPABASE_ACCESS_TOKEN = "test-supabase-access-token";
-const TEST_SUPABASE_URL = "https://test-project.supabase.co";
-const TEST_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test_only";
+const TEST_GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";
+const TEST_SESSION_SECRET = "test-session-secret-that-is-long-enough-123";
+const TEST_GOOGLE_KID = "test-google-kid";
 const TEST_USER_EMAIL = "itumelaka@gmail.com";
 const PRODUCTION_ORIGIN = "https://itumelaka.github.io";
 const LOCAL_ORIGIN = "http://localhost:5173";
 const DISALLOWED_ORIGIN = "https://example.com";
 
 let testPrivateKey: string;
+let TEST_SESSION_TOKEN: string;
+let testGoogleKeyPair: CryptoKeyPair;
+let testGoogleJwk: JsonWebKey;
+
+function testBase64Url(input: string | ArrayBuffer): string {
+	const bytes = typeof input === "string"
+		? new TextEncoder().encode(input)
+		: new Uint8Array(input);
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function mintSessionToken(
+	email = TEST_USER_EMAIL,
+	overrides: Record<string, unknown> = {},
+	secret = TEST_SESSION_SECRET,
+): Promise<string> {
+	const now = Math.floor(Date.now() / 1000);
+	const header = testBase64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+	const payload = testBase64Url(JSON.stringify({
+		iss: "ituestor-api",
+		sub: email,
+		name: "Pengguna Google",
+		iat: now,
+		exp: now + 3600,
+		...overrides,
+	}));
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${header}.${payload}`));
+	return `${header}.${payload}.${testBase64Url(signature)}`;
+}
+
+async function mintGoogleIdToken(
+	overrides: Record<string, unknown> = {},
+	kid = TEST_GOOGLE_KID,
+): Promise<string> {
+	const now = Math.floor(Date.now() / 1000);
+	const header = testBase64Url(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }));
+	const payload = testBase64Url(JSON.stringify({
+		iss: "https://accounts.google.com",
+		aud: TEST_GOOGLE_CLIENT_ID,
+		sub: "1234567890",
+		email: "Pegawai@Example.com",
+		email_verified: true,
+		name: "Pegawai Stor",
+		picture: "https://lh3.googleusercontent.com/a/test",
+		iat: now,
+		exp: now + 3600,
+		...overrides,
+	}));
+	const signature = await crypto.subtle.sign(
+		"RSASSA-PKCS1-v1_5",
+		testGoogleKeyPair.privateKey,
+		new TextEncoder().encode(`${header}.${payload}`),
+	);
+	return `${header}.${payload}.${testBase64Url(signature)}`;
+}
+
+function mockGoogleJwks() {
+	return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+		if (url === "https://www.googleapis.com/oauth2/v3/certs") {
+			return Response.json(
+				{ keys: [{ ...testGoogleJwk, kid: TEST_GOOGLE_KID, alg: "RS256", use: "sig" }] },
+				{ headers: { "Cache-Control": "public, max-age=3600" } },
+			);
+		}
+		throw new Error(`Unexpected fetch: ${url}`);
+	});
+}
 
 async function createTestPrivateKey(): Promise<string> {
 	const keyPair = (await crypto.subtle.generateKey(
@@ -64,8 +141,8 @@ function createTestEnv() {
 		USERS_SHEET: "USERS",
 		TRANSACTIONS_SHEET: "TRANSACTIONS",
 		AUDIT_LOG_SHEET: "AUDIT_LOG",
-		SUPABASE_URL: TEST_SUPABASE_URL,
-		SUPABASE_PUBLISHABLE_KEY: TEST_SUPABASE_PUBLISHABLE_KEY,
+		GOOGLE_CLIENT_ID: TEST_GOOGLE_CLIENT_ID,
+		SESSION_SECRET: TEST_SESSION_SECRET,
 		GOOGLE_SERVICE_ACCOUNT_EMAIL: TEST_SERVICE_ACCOUNT_EMAIL,
 		GOOGLE_PRIVATE_KEY_ID: TEST_PRIVATE_KEY_ID,
 		GOOGLE_PRIVATE_KEY: testPrivateKey,
@@ -81,7 +158,6 @@ type TestUserRecord = {
 };
 
 type AuthenticatedFetchOptions = {
-	verifiedEmail?: string;
 	user?: TestUserRecord | null;
 	users?: TestUserRecord[];
 	inventoryRows?: string[][];
@@ -138,7 +214,7 @@ const AUDIT_HEADERS = [
 ];
 const VALID_IDEMPOTENCY_KEY = "123e4567-e89b-42d3-a456-426614174000";
 
-function bearerHeaders(token = TEST_SUPABASE_ACCESS_TOKEN): HeadersInit {
+function bearerHeaders(token = TEST_SESSION_TOKEN): HeadersInit {
 	return { Authorization: `Bearer ${token}` };
 }
 
@@ -187,7 +263,6 @@ function inventoryRows(count = 130): string[][] {
 }
 
 function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
-	const verifiedEmail = options.verifiedEmail ?? TEST_USER_EMAIL;
 	const user = options.user === undefined ? activeUser() : options.user;
 	const users = (options.users ?? (user ? [user] : [])).map(userRow);
 	const itemHeaders = options.itemHeaders ?? ITEM_HEADERS;
@@ -213,20 +288,6 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 
 		if (url.startsWith("https://script.google.com/macros/s/")) {
 			return Response.json({ ok: true });
-		}
-
-		if (url === `${TEST_SUPABASE_URL}/auth/v1/user`) {
-			const headers = new Headers(init?.headers);
-			expect(headers.get("apikey")).toBe(TEST_SUPABASE_PUBLISHABLE_KEY);
-			expect(headers.get("Authorization")).toBe(
-				`Bearer ${TEST_SUPABASE_ACCESS_TOKEN}`,
-			);
-			return Response.json({
-				id: "supabase-user-id",
-				email: verifiedEmail,
-				email_confirmed_at: "2026-07-29T08:00:00.000Z",
-				user_metadata: { full_name: "Pengguna Google" },
-			});
 		}
 
 		if (url === "https://oauth2.googleapis.com/token") {
@@ -385,7 +446,7 @@ async function dispatch(
 
 function incomingHeaders(
 	key = VALID_IDEMPOTENCY_KEY,
-	token = TEST_SUPABASE_ACCESS_TOKEN,
+	token = TEST_SESSION_TOKEN,
 ): HeadersInit {
 	return {
 		...bearerHeaders(token),
@@ -461,6 +522,18 @@ function transactionRow(overrides: Record<string, string | number> = {}): string
 
 beforeAll(async () => {
 	testPrivateKey = await createTestPrivateKey();
+	TEST_SESSION_TOKEN = await mintSessionToken();
+	testGoogleKeyPair = (await crypto.subtle.generateKey(
+		{
+			name: "RSASSA-PKCS1-v1_5",
+			modulusLength: 2048,
+			publicExponent: new Uint8Array([1, 0, 1]),
+			hash: "SHA-256",
+		},
+		true,
+		["sign", "verify"],
+	)) as CryptoKeyPair;
+	testGoogleJwk = (await crypto.subtle.exportKey("jwk", testGoogleKeyPair.publicKey)) as JsonWebKey;
 });
 
 afterEach(() => {
@@ -551,30 +624,131 @@ describe("ITU eSTOR Worker", () => {
 		});
 	});
 
-	it("rejects an invalid Supabase bearer token", async () => {
-		const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			Response.json({ message: "Invalid JWT" }, { status: 401 }),
-		);
+	it("rejects malformed, tampered and expired session tokens without network calls", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch");
+		const expired = await mintSessionToken(TEST_USER_EMAIL, { exp: Math.floor(Date.now() / 1000) - 10 });
+		const wrongSecret = await mintSessionToken(TEST_USER_EMAIL, {}, "another-secret-that-is-long-enough-000");
+		const wrongIssuer = await mintSessionToken(TEST_USER_EMAIL, { iss: "someone-else" });
+		const [h, p, sig] = TEST_SESSION_TOKEN.split(".");
+		const tampered = `${h}.${btoa(JSON.stringify({ iss: "ituestor-api", sub: "attacker@example.com", exp: 9999999999 })).replace(/=+$/g, "")}.${sig}`;
+
+		for (const token of ["invalid-test-token", expired, wrongSecret, wrongIssuer, tampered, `${h}.${p}`]) {
+			const response = await dispatch("/api/me", "GET", bearerHeaders(token));
+			const body = await response.json<{ error: string; message: string }>();
+			expect(response.status).toBe(401);
+			expect(body.error).toBe("INVALID_TOKEN");
+			expect(body.message).toBe("Sesi tidak sah atau telah tamat.");
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("returns AUTH_CONFIG_ERROR when SESSION_SECRET is missing or too short", async () => {
+		const response = await dispatch("/api/me", "GET", bearerHeaders(), undefined, { SESSION_SECRET: "short" });
+		const body = await response.json<{ error: string }>();
+		expect(response.status).toBe(500);
+		expect(body.error).toBe("AUTH_CONFIG_ERROR");
+	});
+
+	it("exchanges a valid Google ID token for an eSTOR session token", async () => {
+		mockGoogleJwks();
+		const credential = await mintGoogleIdToken();
 
 		const response = await dispatch(
-			"/api/me",
-			"GET",
-			bearerHeaders("invalid-test-token"),
+			"/auth/google",
+			"POST",
+			{ "Content-Type": "application/json", Origin: PRODUCTION_ORIGIN },
+			JSON.stringify({ credential }),
 		);
 		const body = await response.json<{
 			success: boolean;
-			error: string;
-			message: string;
+			token: string;
+			expiresAt: string;
+			user: Record<string, string>;
 		}>();
 
-		expect(response.status).toBe(401);
-		expect(body.error).toBe("INVALID_TOKEN");
-		expect(body.message).toBe("Sesi tidak sah atau telah tamat.");
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBe(PRODUCTION_ORIGIN);
+		expect(body.success).toBe(true);
+		expect(body.user).toEqual({
+			email: "pegawai@example.com",
+			nama: "Pegawai Stor",
+			picture: "https://lh3.googleusercontent.com/a/test",
+		});
+		expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now() + 11 * 3600 * 1000);
+		expect(body.token).not.toBe(credential);
 
-		const supabaseCall = fetchMock.mock.calls[0];
-		const headers = new Headers(supabaseCall?.[1]?.headers);
-		expect(headers.get("Authorization")).toBe("Bearer invalid-test-token");
+		vi.restoreAllMocks();
+		mockAuthenticatedFetch({ user: null });
+		const me = await dispatch("/api/me", "GET", bearerHeaders(body.token));
+		const meBody = await me.json<{ user: Record<string, string> }>();
+		expect(me.status).toBe(202);
+		expect(meBody.user.email).toBe("pegawai@example.com");
+		expect(meBody.user.nama).toBe("Pegawai Stor");
+	});
+
+	it.each([
+		["wrong audience", { aud: "other-client.apps.googleusercontent.com" }, 401, "INVALID_TOKEN"],
+		["wrong issuer", { iss: "https://evil.example.com" }, 401, "INVALID_TOKEN"],
+		["expired token", { exp: Math.floor(Date.now() / 1000) - 3600 }, 401, "INVALID_TOKEN"],
+		["unverified email", { email_verified: false }, 403, "EMAIL_REQUIRED"],
+		["missing email", { email: "" }, 403, "EMAIL_REQUIRED"],
+	])("rejects a Google ID token with %s", async (_label, overrides, status, code) => {
+		mockGoogleJwks();
+		const credential = await mintGoogleIdToken(overrides);
+		const response = await dispatch(
+			"/auth/google",
+			"POST",
+			{ "Content-Type": "application/json" },
+			JSON.stringify({ credential }),
+		);
+		const body = await response.json<{ error: string; token?: string }>();
+		expect(response.status).toBe(status);
+		expect(body.error).toBe(code);
+		expect(body.token).toBeUndefined();
+	});
+
+	it("rejects a Google ID token signed by an unknown key", async () => {
+		mockGoogleJwks();
+		const credential = await mintGoogleIdToken({}, "unknown-kid");
+		const response = await dispatch(
+			"/auth/google",
+			"POST",
+			{ "Content-Type": "application/json" },
+			JSON.stringify({ credential }),
+		);
+		expect(response.status).toBe(401);
+		expect((await response.json<{ error: string }>()).error).toBe("INVALID_TOKEN");
+	});
+
+	it("rejects a forged Google ID token signature", async () => {
+		mockGoogleJwks();
+		const valid = await mintGoogleIdToken();
+		const [h, , sig] = valid.split(".");
+		const forgedPayload = btoa(JSON.stringify({
+			iss: "https://accounts.google.com",
+			aud: TEST_GOOGLE_CLIENT_ID,
+			email: "itumelaka@gmail.com",
+			email_verified: true,
+			exp: Math.floor(Date.now() / 1000) + 3600,
+		})).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+		const response = await dispatch(
+			"/auth/google",
+			"POST",
+			{ "Content-Type": "application/json" },
+			JSON.stringify({ credential: `${h}.${forgedPayload}.${sig}` }),
+		);
+		expect(response.status).toBe(401);
+	});
+
+	it("requires a credential when signing in with Google", async () => {
+		const response = await dispatch(
+			"/auth/google",
+			"POST",
+			{ "Content-Type": "application/json" },
+			JSON.stringify({}),
+		);
+		expect(response.status).toBe(400);
+		expect((await response.json<{ error: string }>()).error).toBe("VALIDATION_ERROR");
 	});
 
 	it("allows an authorized active user to access GET /api/me", async () => {
@@ -598,7 +772,7 @@ describe("ITU eSTOR Worker", () => {
 				status: "AKTIF",
 			},
 		});
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
 	it("allows an authorized active user to access 130 inventory items", async () => {
@@ -640,7 +814,7 @@ describe("ITU eSTOR Worker", () => {
 		expect(typeof body.items[0]?.kosSeunit).toBe("number");
 		expect(typeof body.items[0]?.stokAwal).toBe("number");
 		expect(typeof body.items[0]?.stokMinimum).toBe("number");
-		expect(fetchMock).toHaveBeenCalledTimes(5);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
 	});
 
 	it("uses STOK_AWAL as the current-stock baseline when there are no transactions", async () => {
@@ -823,9 +997,10 @@ describe("ITU eSTOR Worker", () => {
 	});
 
 	it("creates and safely replays a pending access request for an unregistered Google user", async () => {
-		const fetchMock = mockAuthenticatedFetch({ user: null, verifiedEmail: "pegawai@example.com" });
+		const fetchMock = mockAuthenticatedFetch({ user: null });
+		const pegawaiToken = await mintSessionToken("pegawai@example.com");
 
-		const first = await dispatch("/api/me", "GET", bearerHeaders());
+		const first = await dispatch("/api/me", "GET", bearerHeaders(pegawaiToken));
 		const firstBody = await first.json<{
 			success: boolean;
 			access: string;
@@ -846,7 +1021,7 @@ describe("ITU eSTOR Worker", () => {
 		});
 		expect(firstBody.user.userId).toMatch(/^USR-[A-F0-9]{24}$/);
 
-		const second = await dispatch("/api/me", "GET", bearerHeaders());
+		const second = await dispatch("/api/me", "GET", bearerHeaders(pegawaiToken));
 		const secondBody = await second.json<{ created: boolean; access: string }>();
 		expect(second.status).toBe(202);
 		expect(secondBody).toMatchObject({ created: false, access: "pending" });
@@ -1043,8 +1218,8 @@ describe("ITU eSTOR Worker", () => {
 		expect(serializedBody).not.toContain(TEST_PRIVATE_KEY_ID);
 		expect(serializedBody).not.toContain(TEST_SERVICE_ACCOUNT_EMAIL);
 		expect(serializedBody).not.toContain(testPrivateKey);
-		expect(serializedBody).not.toContain(TEST_SUPABASE_ACCESS_TOKEN);
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(serializedBody).not.toContain(TEST_SESSION_TOKEN);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns structured NOT_FOUND for an unsupported HTTP method", async () => {
@@ -1194,7 +1369,7 @@ describe("ITU eSTOR Worker", () => {
 			stokAwal: 0,
 			status: "AKTIF",
 		});
-		expect(String(storedAudit.AFTER_JSON)).not.toContain(TEST_SUPABASE_ACCESS_TOKEN);
+		expect(String(storedAudit.AFTER_JSON)).not.toContain(TEST_SESSION_TOKEN);
 	});
 
 	it.each([
@@ -1434,7 +1609,7 @@ describe("ITU eSTOR Worker", () => {
 		expect(audits[0]?.[AUDIT_HEADERS.indexOf("ACTION")]).toBe("UPDATE");
 		expect(audits[0]?.[AUDIT_HEADERS.indexOf("MODULE")]).toBe("ITEM");
 		expect(audits[0]?.[AUDIT_HEADERS.indexOf("RECORD_ID")]).toBe("AT-0001");
-		expect(audits[0]?.[AUDIT_HEADERS.indexOf("BEFORE_JSON")]).not.toContain(TEST_SUPABASE_ACCESS_TOKEN);
+		expect(audits[0]?.[AUDIT_HEADERS.indexOf("BEFORE_JSON")]).not.toContain(TEST_SESSION_TOKEN);
 	});
 
 	it.each(["PEMBANTU_STOR", "VIEWER"])("rejects %s metadata and lifecycle management", async (role) => {
@@ -1934,7 +2109,7 @@ describe("ITU eSTOR Worker", () => {
 		expect(JSON.parse(serialized).error).toBe("WRITE_FAILED");
 		expect(transactions).toHaveLength(0);
 		expect(audits).toHaveLength(0);
-		expect(serialized).not.toContain(TEST_SUPABASE_ACCESS_TOKEN);
+		expect(serialized).not.toContain(TEST_SESSION_TOKEN);
 		expect(serialized).not.toContain(testPrivateKey);
 	});
 
@@ -2135,7 +2310,7 @@ describe("ITU eSTOR Worker", () => {
 		expect(JSON.parse(serialized).error).toBe("WRITE_FAILED");
 		expect(transactions).toHaveLength(0);
 		expect(audits).toHaveLength(0);
-		expect(serialized).not.toContain(TEST_SUPABASE_ACCESS_TOKEN);
+		expect(serialized).not.toContain(TEST_SESSION_TOKEN);
 		expect(serialized).not.toContain(testPrivateKey);
 	});
 

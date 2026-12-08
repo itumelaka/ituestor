@@ -5,8 +5,8 @@ interface Env {
 	USERS_SHEET: string;
 	TRANSACTIONS_SHEET: string;
 	AUDIT_LOG_SHEET: string;
-	SUPABASE_URL: string;
-	SUPABASE_PUBLISHABLE_KEY: string;
+	GOOGLE_CLIENT_ID: string;
+	SESSION_SECRET: string;
 	APP_URL?: string;
 	EMAIL_WEBHOOK_URL?: string;
 	EMAIL_WEBHOOK_SECRET?: string;
@@ -67,14 +67,35 @@ interface SheetsValuesResponse {
 	values?: string[][];
 }
 
-interface SupabaseUser {
-	id?: string;
+interface GoogleIdTokenPayload {
+	iss?: string;
+	aud?: string;
+	sub?: string;
+	exp?: number;
+	iat?: number;
 	email?: string;
-	email_confirmed_at?: string | null;
-	user_metadata?: {
-		full_name?: string;
-		name?: string;
-	};
+	email_verified?: boolean | string;
+	name?: string;
+	picture?: string;
+}
+
+interface SessionTokenPayload {
+	iss?: string;
+	sub?: string;
+	name?: string;
+	picture?: string;
+	iat?: number;
+	exp?: number;
+}
+
+interface GoogleJwk extends JsonWebKey {
+	kid?: string;
+}
+
+interface GoogleIdentity {
+	email: string;
+	nama: string;
+	picture: string;
 }
 
 interface VerifiedIdentity {
@@ -1014,63 +1035,255 @@ function bearerToken(request: Request): string {
 	return token;
 }
 
-async function verifySupabaseUser(
-	request: Request,
-	env: Env,
-): Promise<VerifiedIdentity> {
-	const token = bearerToken(request);
-	if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
-		throw new ApiError(
-			500,
-			"AUTH_CONFIG_ERROR",
-			"Konfigurasi pengesahan tidak lengkap.",
-		);
+const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
+const SESSION_ISSUER = "ituestor-api";
+const SESSION_TTL_SECONDS = 12 * 60 * 60;
+const CLOCK_SKEW_SECONDS = 60;
+const MIN_SESSION_SECRET_LENGTH = 32;
+
+let googleJwksCache: { keys: GoogleJwk[]; expiresAt: number } | null = null;
+
+function invalidToken(): ApiError {
+	return new ApiError(401, "INVALID_TOKEN", "Sesi tidak sah atau telah tamat.");
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+	if (!/^[A-Za-z0-9_-]*$/.test(value)) throw invalidToken();
+	const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+	const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+	let binary: string;
+	try {
+		binary = atob(padded);
+	} catch {
+		throw invalidToken();
+	}
+	return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function decodeJwtJson<T>(part: string): T {
+	try {
+		const parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(part)));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+		return parsed as T;
+	} catch {
+		throw invalidToken();
+	}
+}
+
+function splitJwt(token: string): [string, string, string] {
+	const parts = token.split(".");
+	if (parts.length !== 3 || parts.some((part) => !part) || token.length > 8192) {
+		throw invalidToken();
+	}
+	return parts as [string, string, string];
+}
+
+function cleanDisplayText(value: unknown, maxLength: number): string {
+	return normalizeSpaces(String(value ?? ""))
+		.replace(/[\u0000-\u001F\u007F]/g, "")
+		.slice(0, maxLength);
+}
+
+function safePictureUrl(value: unknown): string {
+	const text = String(value ?? "").trim();
+	if (!text || text.length > 1024) return "";
+	try {
+		const url = new URL(text);
+		return url.protocol === "https:" && url.hostname.endsWith(".googleusercontent.com")
+			? url.toString()
+			: "";
+	} catch {
+		return "";
+	}
+}
+
+function cacheMaxAgeSeconds(cacheControl: string | null): number {
+	const match = cacheControl?.match(/max-age=(\d+)/i);
+	const seconds = match ? Number(match[1]) : 3600;
+	return Math.min(Math.max(seconds, 60), 24 * 60 * 60);
+}
+
+async function googleJwks(forceRefresh = false): Promise<GoogleJwk[]> {
+	if (!forceRefresh && googleJwksCache && googleJwksCache.expiresAt > Date.now()) {
+		return googleJwksCache.keys;
 	}
 
 	let response: Response;
 	try {
-		response = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/user`, {
-			headers: {
-				apikey: env.SUPABASE_PUBLISHABLE_KEY,
-				Authorization: `Bearer ${token}`,
-			},
-		});
+		response = await fetch(GOOGLE_JWKS_URL, { headers: { Accept: "application/json" } });
 	} catch {
-		throw new ApiError(
-			500,
-			"AUTH_SERVICE_ERROR",
-			"Perkhidmatan pengesahan tidak dapat dihubungi.",
-		);
+		throw new ApiError(500, "AUTH_SERVICE_ERROR", "Perkhidmatan pengesahan tidak dapat dihubungi.");
 	}
-
 	if (!response.ok) {
-		if (response.status >= 500) {
-			throw new ApiError(
-				500,
-				"AUTH_SERVICE_ERROR",
-				"Perkhidmatan pengesahan tidak tersedia.",
-			);
-		}
-		throw new ApiError(401, "INVALID_TOKEN", "Sesi tidak sah atau telah tamat.");
+		throw new ApiError(500, "AUTH_SERVICE_ERROR", "Perkhidmatan pengesahan tidak tersedia.");
 	}
 
-	const user = await response.json<SupabaseUser>();
-	const email = normalizeEmail(user.email);
-	if (!email || !user.email_confirmed_at) {
-		throw new ApiError(
-			403,
-			"EMAIL_REQUIRED",
-			"Akaun Google tidak mempunyai e-mel yang disahkan.",
+	let keys: GoogleJwk[];
+	try {
+		const body = await response.json<{ keys?: GoogleJwk[] }>();
+		keys = Array.isArray(body.keys) ? body.keys : [];
+	} catch {
+		throw new ApiError(500, "AUTH_SERVICE_ERROR", "Perkhidmatan pengesahan tidak tersedia.");
+	}
+	googleJwksCache = {
+		keys,
+		expiresAt: Date.now() + cacheMaxAgeSeconds(response.headers.get("Cache-Control")) * 1000,
+	};
+	return keys;
+}
+
+async function verifyGoogleIdToken(credential: string, env: Env): Promise<GoogleIdentity> {
+	if (!env.GOOGLE_CLIENT_ID) {
+		throw new ApiError(500, "AUTH_CONFIG_ERROR", "Konfigurasi pengesahan tidak lengkap.");
+	}
+
+	const [encodedHeader, encodedPayload, encodedSignature] = splitJwt(credential);
+	const header = decodeJwtJson<{ alg?: string; kid?: string }>(encodedHeader);
+	if (header.alg !== "RS256" || !header.kid) throw invalidToken();
+
+	let jwk = (await googleJwks()).find((key) => key.kid === header.kid);
+	if (!jwk) jwk = (await googleJwks(true)).find((key) => key.kid === header.kid);
+	if (!jwk) throw invalidToken();
+
+	let valid = false;
+	try {
+		const key = await crypto.subtle.importKey(
+			"jwk",
+			{ kty: jwk.kty, n: jwk.n, e: jwk.e, alg: "RS256", ext: true },
+			{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+			false,
+			["verify"],
 		);
+		valid = await crypto.subtle.verify(
+			"RSASSA-PKCS1-v1_5",
+			key,
+			base64UrlToBytes(encodedSignature),
+			new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
+		);
+	} catch {
+		valid = false;
+	}
+	if (!valid) throw invalidToken();
+
+	const payload = decodeJwtJson<GoogleIdTokenPayload>(encodedPayload);
+	const now = Math.floor(Date.now() / 1000);
+	if (
+		!GOOGLE_ISSUERS.has(String(payload.iss ?? "")) ||
+		payload.aud !== env.GOOGLE_CLIENT_ID ||
+		typeof payload.exp !== "number" ||
+		payload.exp + CLOCK_SKEW_SECONDS < now ||
+		(typeof payload.iat === "number" && payload.iat - CLOCK_SKEW_SECONDS > now)
+	) {
+		throw invalidToken();
 	}
 
-	const metadataName = normalizeSpaces(
-		String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? ""),
-	).replace(/[\u0000-\u001F\u007F]/g, "").slice(0, 160);
+	const email = normalizeEmail(payload.email);
+	const emailVerified = payload.email_verified === true || payload.email_verified === "true";
+	if (!email || !emailVerified) {
+		throw new ApiError(403, "EMAIL_REQUIRED", "Akaun Google tidak mempunyai e-mel yang disahkan.");
+	}
+
 	return {
 		email,
-		nama: metadataName || email.split("@")[0] || "Pengguna eSTOR",
+		nama: cleanDisplayText(payload.name, 160) || email.split("@")[0] || "Pengguna eSTOR",
+		picture: safePictureUrl(payload.picture),
 	};
+}
+
+async function sessionKey(env: Env): Promise<CryptoKey> {
+	if (!env.SESSION_SECRET || env.SESSION_SECRET.length < MIN_SESSION_SECRET_LENGTH) {
+		throw new ApiError(500, "AUTH_CONFIG_ERROR", "Konfigurasi pengesahan tidak lengkap.");
+	}
+	return crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(env.SESSION_SECRET),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign", "verify"],
+	);
+}
+
+async function issueSessionToken(
+	identity: GoogleIdentity,
+	env: Env,
+): Promise<{ token: string; expiresAt: string }> {
+	const key = await sessionKey(env);
+	const now = Math.floor(Date.now() / 1000);
+	const exp = now + SESSION_TTL_SECONDS;
+	const payload: SessionTokenPayload = {
+		iss: SESSION_ISSUER,
+		sub: identity.email,
+		name: identity.nama,
+		iat: now,
+		exp,
+	};
+	if (identity.picture) payload.picture = identity.picture;
+	const unsigned = `${base64UrlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64UrlEncode(JSON.stringify(payload))}`;
+	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(unsigned));
+	return {
+		token: `${unsigned}.${base64UrlEncode(signature)}`,
+		expiresAt: new Date(exp * 1000).toISOString(),
+	};
+}
+
+async function verifySessionToken(
+	request: Request,
+	env: Env,
+): Promise<VerifiedIdentity> {
+	const token = bearerToken(request);
+	const key = await sessionKey(env);
+	const [encodedHeader, encodedPayload, encodedSignature] = splitJwt(token);
+	const header = decodeJwtJson<{ alg?: string }>(encodedHeader);
+	if (header.alg !== "HS256") throw invalidToken();
+
+	const valid = await crypto.subtle.verify(
+		"HMAC",
+		key,
+		base64UrlToBytes(encodedSignature),
+		new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
+	);
+	if (!valid) throw invalidToken();
+
+	const payload = decodeJwtJson<SessionTokenPayload>(encodedPayload);
+	const now = Math.floor(Date.now() / 1000);
+	const email = normalizeEmail(payload.sub);
+	if (
+		payload.iss !== SESSION_ISSUER ||
+		typeof payload.exp !== "number" ||
+		payload.exp < now ||
+		!email
+	) {
+		throw invalidToken();
+	}
+
+	return {
+		email,
+		nama: cleanDisplayText(payload.name, 160) || email.split("@")[0] || "Pengguna eSTOR",
+	};
+}
+
+async function googleSignInRoute(request: Request, env: Env): Promise<Response> {
+	const body = await readJsonBody(request);
+	const credential = body && typeof body === "object" && !Array.isArray(body)
+		? (body as Record<string, unknown>).credential
+		: undefined;
+	if (typeof credential !== "string" || !credential.trim()) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Kelayakan Google diperlukan.");
+	}
+
+	const identity = await verifyGoogleIdToken(credential.trim(), env);
+	const session = await issueSessionToken(identity, env);
+	return Response.json({
+		success: true,
+		token: session.token,
+		expiresAt: session.expiresAt,
+		user: {
+			email: identity.email,
+			nama: identity.nama,
+			picture: identity.picture,
+		},
+	});
 }
 
 function userFromRecord(record: Record<string, string>): AuthorizedUser {
@@ -1149,7 +1362,7 @@ function pendingAccessResponse(user: AuthorizedUser, created: boolean): Response
 }
 
 async function meRoute(request: Request, env: Env): Promise<Response> {
-	const identity = await verifySupabaseUser(request, env);
+	const identity = await verifySessionToken(request, env);
 	const googleAccessToken = await getGoogleAccessToken(env);
 	const usersData = await getSheetValues(env, env.USERS_SHEET, googleAccessToken);
 	let record = rowsToRecords(usersData).find(
@@ -1194,7 +1407,7 @@ async function authorizeRequest(
 	request: Request,
 	env: Env,
 ): Promise<{ user: AuthorizedUser; googleAccessToken: string }> {
-	const identity = await verifySupabaseUser(request, env);
+	const identity = await verifySessionToken(request, env);
 	const googleAccessToken = await getGoogleAccessToken(env);
 	const usersData = await getSheetValues(
 		env,
@@ -2504,6 +2717,23 @@ export default {
 		}
 
 		const url = new URL(request.url);
+
+		if (request.method === "POST" && url.pathname === "/auth/google") {
+			try {
+				return addCorsHeaders(await googleSignInRoute(request, env), origin);
+			} catch (error) {
+				const apiError = error instanceof ApiError
+					? error
+					: new ApiError(500, "INTERNAL_ERROR", "Log masuk tidak dapat diproses.");
+				if (apiError.status >= 500) console.error(JSON.stringify({
+					message: "google sign-in failed",
+					code: apiError.code,
+					path: url.pathname,
+					status: apiError.status,
+				}));
+				return addCorsHeaders(errorResponse(apiError), origin);
+			}
+		}
 
 		if (request.method === "GET" && url.pathname === "/health") {
 			return addCorsHeaders(Response.json({
