@@ -13,7 +13,7 @@ const API_BASE_URL = LOCAL_HOSTS.has(window.location.hostname)
 const API_URL = `${API_BASE_URL}/api/items`;
 // Client ID OAuth jenis "Web application" daripada Google Cloud Console.
 // Mesti sama dengan GOOGLE_CLIENT_ID dalam worker/wrangler.jsonc.
-const GOOGLE_CLIENT_ID = "GANTI_DENGAN_GOOGLE_CLIENT_ID.apps.googleusercontent.com";
+const GOOGLE_CLIENT_ID = "868566462884-unkskc9uis0hhs226s7qq0olu421b8ku.apps.googleusercontent.com";
 const SESSION_STORAGE_KEY = "ituestor.session.v1";
 const SESSION_EXPIRY_MARGIN_MS = 60 * 1000;
 const chartColors = ["#2777c7", "#51a83c", "#ffc313", "#ed4938", "#8a62b8", "#40a5af"];
