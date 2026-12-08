@@ -10,15 +10,39 @@
 4465e0f1-4687-4e48-82a2-2e710e5b6dfc
 ```
 
-Semua endpoint `/api/*` memerlukan token Supabase. `GET /api/me` mencipta permohonan `MENUNGGU` bagi identiti Google baharu; endpoint data lain tetap memerlukan pengguna `USERS` yang aktif. `GET /health` sahaja bersifat awam.
+Semua endpoint `/api/*` memerlukan token sesi eSTOR yang dikeluarkan oleh `POST /auth/google`. `GET /api/me` mencipta permohonan `MENUNGGU` bagi identiti Google baharu; endpoint data lain tetap memerlukan pengguna `USERS` yang aktif. `GET /health` sahaja bersifat awam.
 
 ## Pengesahan
 
+Log masuk menggunakan Google Identity Services (GIS) terus, tanpa Supabase.
+
+1. Frontend memaparkan butang Google rasmi dan menerima Google ID token (JWT `RS256`).
+2. Frontend menghantar token itu ke `POST /auth/google`:
+
 ```http
-Authorization: Bearer <Supabase access token>
+POST /auth/google
+Content-Type: application/json
+
+{ "credential": "<Google ID token>" }
 ```
 
-Worker mengesahkan token melalui Supabase `/auth/v1/user`, menormalkan e-mel, kemudian memadankannya dengan `EMAIL`, `STATUS = AKTIF` dan `ROLE` dalam `USERS!A:Z`. Metadata Google tidak digunakan sebagai bukti peranan.
+3. Worker mengesahkan tandatangan dengan kunci awam Google (`https://www.googleapis.com/oauth2/v3/certs`, dicache mengikut `Cache-Control`), serta `iss`, `aud = GOOGLE_CLIENT_ID`, `exp` dan `email_verified = true`.
+4. Worker memulangkan token sesi eSTOR (JWT `HS256`, ditandatangani dengan secret `SESSION_SECRET`, sah 12 jam):
+
+```json
+{ "success": true, "token": "<token sesi>", "expiresAt": "2026-12-09T02:00:00.000Z",
+  "user": { "email": "pegawai@example.com", "nama": "Pegawai Stor", "picture": "https://lh3.googleusercontent.com/..." } }
+```
+
+Panggilan `/api/*` seterusnya:
+
+```http
+Authorization: Bearer <token sesi eSTOR>
+```
+
+Worker mengesahkan token sesi secara setempat (tiada panggilan rangkaian), menormalkan e-mel, kemudian memadankannya dengan `EMAIL`, `STATUS = AKTIF` dan `ROLE` dalam `USERS!A:Z` pada setiap permintaan. Pengguna yang dinyahaktifkan disekat serta-merta walaupun token sesinya belum tamat. Metadata Google tidak digunakan sebagai bukti peranan.
+
+Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMAIL_REQUIRED` (403), `AUTH_CONFIG_ERROR` / `AUTH_SERVICE_ERROR` (500).
 
 ## Matriks endpoint dan peranan
 
@@ -300,4 +324,12 @@ Tiada endpoint pemadaman fizikal transaksi. Kaedah atau laluan lain yang tidak d
 
 - Suite Barang Masuk ringkas: **68/68 lulus**.
 - Suite akhir sejarah dan pembatalan transaksi: **82/82 lulus**.
-- Semua panggilan Supabase dan Google Sheets dalam ujian menggunakan mock; tiada rangkaian atau penulisan produksi.
+- Kunci awam Google, Google OAuth dan Google Sheets dalam ujian menggunakan mock; tiada rangkaian atau penulisan produksi.
+
+## Persediaan Google Sign-In (sekali sahaja)
+
+1. Google Cloud Console → APIs & Services → Credentials → OAuth client ID jenis **Web application** (boleh guna klien sedia ada).
+2. Di **Authorized JavaScript origins**, tambah `https://itumelaka.github.io` (dan `http://localhost:5173` untuk pembangunan). Redirect URI tidak diperlukan.
+3. Salin Client ID ke `GOOGLE_CLIENT_ID` dalam `worker/wrangler.jsonc` dan `assets/js/app.js`.
+4. Jana secret sesi sekurang-kurangnya 32 aksara, contohnya `openssl rand -base64 48`, kemudian `npx wrangler secret put SESSION_SECRET` dalam folder `worker`.
+5. `npx wrangler deploy`, kemudian push frontend ke GitHub Pages.

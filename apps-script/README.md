@@ -1,6 +1,6 @@
 # ITU eSTOR email relay
 
-Google Apps Script ini hanya menghantar e-mel kelulusan pengguna melalui `itumelaka@gmail.com`. Login kekal pada Supabase Auth, API dan kebenaran kekal pada Cloudflare Worker, dan data operasi kekal pada Google Sheets.
+Google Apps Script ini hanya menghantar e-mel kelulusan pengguna melalui `itumelaka@gmail.com`. Login menggunakan Google Sign-In yang disahkan oleh Worker, API dan kebenaran kekal pada Cloudflare Worker, dan data operasi kekal pada Google Sheets.
 
 ## Pemasangan
 

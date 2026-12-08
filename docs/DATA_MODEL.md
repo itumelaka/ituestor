@@ -22,7 +22,7 @@ Enam tab pengeluaran kini telah diwujudkan dalam spreadsheet yang sama:
 
 Migrasi `MASTER_ITEM` telah selesai dengan 130 rekod produksi yang direkonsiliasi. `GET /api/items` membaca `MASTER_ITEM` dan `TRANSACTIONS` untuk menghasilkan baki semasa. `TRANSACTIONS` menyokong Barang Masuk, sejarah dan pembatalan, manakala `AUDIT_LOG` menerima audit penciptaan item, transaksi dan pembatalan. `USERS` dibaca secara dalaman untuk kebenaran dan tidak didedahkan sebagai senarai pengguna.
 
-GitHub Pages tidak membaca atau mengubah Google Sheet secara terus. Worker produksi mengesahkan token Supabase, menormalkan e-mel, dan memadankannya dengan `EMAIL`, `STATUS` serta `ROLE` dalam `USERS`. Sejak 3 Ogos 2026, operasi item dan transaksi yang aktif turut dikuatkuasakan mengikut peranan khusus.
+GitHub Pages tidak membaca atau mengubah Google Sheet secara terus. Worker produksi mengesahkan token sesi eSTOR (dikeluarkan selepas Google ID token disahkan), menormalkan e-mel, dan memadankannya dengan `EMAIL`, `STATUS` serta `ROLE` dalam `USERS`. Sejak 3 Ogos 2026, operasi item dan transaksi yang aktif turut dikuatkuasakan mengikut peranan khusus.
 
 Semua cap masa menggunakan zon `Asia/Kuala_Lumpur`, mata wang ialah Ringgit Malaysia (RM), dan alamat e-mel disimpan dalam huruf kecil.
 
@@ -160,7 +160,7 @@ Menyimpan profil dan peranan pengguna yang dibenarkan mengakses ITU eSTOR.
 
 | Lajur | Jenis / nilai | Wajib | Peraturan dan catatan |
 |---|---|---:|---|
-| `USER_ID` | Teks | Ya | ID unik dalaman, contoh `USR-000001`; boleh dipautkan kepada ID Supabase. |
+| `USER_ID` | Teks | Ya | ID unik dalaman, contoh `USR-000001`. |
 | `NAMA` | Teks | Ya | Nama paparan rasmi. |
 | `EMAIL` | E-mel | Ya | Unik, ditrim dan ditukar kepada huruf kecil. |
 | `ROLE` | Enum | Bersyarat | Kosong semasa permohonan `MENUNGGU`; selepas kelulusan: `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR` atau `VIEWER`. |
@@ -181,7 +181,7 @@ STATUS: AKTIF
 
 - Log masuk Google pertama bagi e-mel yang belum wujud mencipta permohonan `MENUNGGU`; ia tidak memberi akses data aplikasi.
 - Nama, e-mel dan imej profil daripada Google ialah identiti, bukan bukti peranan aplikasi.
-- Worker mengesahkan token melalui Supabase sebelum membaca rekod `USERS`.
+- Worker mengesahkan token sesi eSTOR sebelum membaca rekod `USERS`.
 - E-mel yang telah disahkan dinormalkan dengan `trim()` dan huruf kecil sebelum padanan tepat.
 - E-mel mesti berstatus `AKTIF` dan mempunyai salah satu peranan yang dibenarkan sebelum data aplikasi boleh dibaca.
 - Hanya `SUPER_ADMIN` boleh meluluskan atau menolak permohonan akses dan menetapkan peranan.
@@ -367,7 +367,7 @@ Selepas go-live, ITU eSTOR menjadi sistem operasi tunggal. Empat tab legasi menj
 Selesai dan disahkan pada 3 Ogos 2026:
 
 1. `MASTER_ITEM` direkonsiliasi kepada 130 item produksi.
-2. Pengesahan Supabase dan kebenaran berasaskan `USERS` aktif.
+2. Pengesahan Google Sign-In dan kebenaran berasaskan `USERS` aktif.
 3. Daftar Item Baharu aktif dengan ID kategori, semakan pendua, idempotensi dan audit.
 4. Barang Masuk aktif dengan identiti, masa, jumlah nilai dan status yang ditetapkan Worker.
 5. Pengiraan stok semasa menggunakan transaksi `SAH` bagi keenam-enam jenis transaksi.

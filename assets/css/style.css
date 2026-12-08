@@ -88,6 +88,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-radius: 13px; box-shadow: var(--clay); cursor: pointer; font-size: 13px; font-weight: 900;
 }
 .google-login:not([hidden]) { display: flex; }
+.google-login-slot { min-height: 44px; }
+.google-login-slot:not([hidden]) { display: flex; justify-content: center; }
 .google-login span {
   display: grid; width: 28px; height: 28px; place-items: center; color: #fff;
   background: conic-gradient(from -45deg, #4285f4 0 25%, #34a853 0 50%, #fbbc05 0 75%, #ea4335 0);
