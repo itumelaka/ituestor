@@ -44,11 +44,26 @@ Worker mengesahkan token sesi secara setempat (tiada panggilan rangkaian), menor
 
 Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMAIL_REQUIRED` (403), `AUTH_CONFIG_ERROR` / `AUTH_SERVICE_ERROR` (500).
 
+### Pembatalan sesi
+
+- Token sesi mesti ada `iat`, tidak boleh bertarikh masa depan, dan hayat (`exp - iat`) tidak melebihi 12 jam.
+- **Semua pengguna:** tetapkan var Worker `SESSION_NOT_BEFORE` (ISO, contoh `2026-12-09T12:00:00Z`) dan deploy. Token yang dikeluarkan sebelum masa itu ditolak.
+- **Seorang pengguna:** lajur pilihan `USERS.SESI_SAH_SELEPAS`. Token yang `iat` lebih awal daripada nilai lajur ditolak.
+- `POST /api/sessions/revoke` (semua peranan aktif): log keluar semua peranti untuk pengguna semasa dengan menulis masa sekarang ke `SESI_SAH_SELEPAS`. Pulang `409 SESSION_REVOCATION_UNAVAILABLE` jika lajur belum wujud.
+
+## Kawalan keselamatan Worker
+
+- **CORS:** hanya `https://itumelaka.github.io` dan origin `APP_URL`. Origin localhost hanya dibenarkan bila `APP_ENV` bukan `production`.
+- **Had kadar** (binding `ratelimits`, per IP `CF-Connecting-IP`): `/auth/*` 10 permintaan/60s (`RATE_LIMIT_AUTH`), `/api/*` 300 permintaan/60s (`RATE_LIMIT_API`). Lebihan → `429 RATE_LIMITED` dengan `Retry-After: 60`.
+- **Header keselamatan** pada setiap respons: `Content-Security-Policy: default-src 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Strict-Transport-Security`.
+- **Frontend:** CSP `<meta>` dalam `index.html`, `privacy.html` dan `terms.html` (GitHub Pages tidak boleh set header).
+
 ## Matriks endpoint dan peranan
 
 | Endpoint | SUPER_ADMIN | ADMIN_STOR | PEMBANTU_STOR | VIEWER |
 |---|:---:|:---:|:---:|:---:|
 | `GET /api/me` | Ya | Ya | Ya | Ya |
+| `POST /api/sessions/revoke` | Ya | Ya | Ya | Ya |
 | `GET /api/users` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/approve` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
