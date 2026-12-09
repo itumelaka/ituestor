@@ -3013,4 +3013,32 @@ describe("ITU eSTOR Worker", () => {
 			expect((await dispatch(`/api/requests/REQ-${"A".repeat(24)}/delete`, "POST", json(), "{}")).status).toBe(404);
 		});
 	});
+	describe("audit log", () => {
+		const auditRow = (overrides: Record<string, string>) => AUDIT_HEADERS.map((header) => overrides[header] ?? "");
+		const rows = () => [
+			auditRow({ AUDIT_ID: "AUD-1", TIMESTAMP: "2026-12-01T09:00:00+08:00", USER_EMAIL: "A@example.com", ACTION: "CREATE", MODULE: "ITEM", RECORD_ID: "AT-0001", CATATAN: "Daftar item" }),
+			auditRow({ AUDIT_ID: "AUD-2", TIMESTAMP: "2026-12-05T09:00:00+08:00", USER_EMAIL: "b@example.com", ACTION: "UPDATE_USER", MODULE: "USER", RECORD_ID: "USR-1", CATATAN: "Naik pangkat" }),
+			auditRow({ AUDIT_ID: "AUD-3", TIMESTAMP: "2026-12-09T09:00:00+08:00", USER_EMAIL: "b@example.com", ACTION: "CANCEL", MODULE: "TRANSACTION", RECORD_ID: "TXN-1", BEFORE_JSON: "x".repeat(9000) }),
+		];
+
+		it("lists newest first with filters for admins", async () => {
+			mockAuthenticatedFetch({ auditRows: rows() });
+			const response = await dispatch("/api/audit?from=2026-12-02", "GET", bearerHeaders());
+			const body = await response.json<{ audits: Array<{ auditId: string; before: string }>; modules: string[] }>();
+			expect(response.status).toBe(200);
+			expect(body.audits.map((audit) => audit.auditId)).toEqual(["AUD-3", "AUD-2"]);
+			expect(body.audits[0].before.length).toBe(4000);
+			expect(body.modules).toEqual(["ITEM", "TRANSACTION", "USER"]);
+			const filtered = await (await dispatch("/api/audit?module=user&search=pangkat", "GET", bearerHeaders())).json<{ audits: Array<{ auditId: string }> }>();
+			expect(filtered.audits.map((audit) => audit.auditId)).toEqual(["AUD-2"]);
+		});
+
+		it("is hidden from PEMBANTU_STOR and VIEWER", async () => {
+			for (const role of ["PEMBANTU_STOR", "VIEWER"]) {
+				vi.restoreAllMocks();
+				mockAuthenticatedFetch({ user: activeUser({ role }), auditRows: rows() });
+				expect((await dispatch("/api/audit", "GET", bearerHeaders())).status).toBe(403);
+			}
+		});
+	});
 });

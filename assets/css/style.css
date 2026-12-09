@@ -792,3 +792,6 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 .request-controls input { width: 110px; min-height: 34px; padding: 4px 8px; border: 1px solid #d9cbbb; border-radius: 10px; font: inherit; font-size: 12px; }
 .request-controls input[type="number"] { width: 70px; }
 .estor-form input:not([type="checkbox"]), .estor-form select, .estor-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.audit-table details summary { cursor: pointer; color: #14569c; font-weight: 900; }
+.audit-table pre { max-width: 420px; max-height: 240px; overflow: auto; margin: 4px 0 8px; padding: 8px; background: #fff; border: 1px solid #eadfd3; border-radius: 8px; font-size: 10px; white-space: pre-wrap; word-break: break-all; }
+.audit-table details p { margin: 6px 0 0; font-size: 10px; font-weight: 900; }

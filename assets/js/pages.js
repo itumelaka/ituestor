@@ -94,7 +94,9 @@ async function revokeAllSessions() {
   }
 }
 
-registerExtraView("#tetapan", { title: "Tetapan", onShow: renderSettings });
+registerExtraView("#tetapan", { title: "Tetapan", onShow: () => { pageElement("auditNav").hidden = !canViewAudit(); renderSettings(); } });
+registerExtraView("#audit", { title: "Log Audit", canShow: canViewAudit, onShow: loadAudit });
+pageElement("auditForm").addEventListener("submit", (event) => { event.preventDefault(); loadAudit(); });
 pageElement("revokeSessions").addEventListener("click", revokeAllSessions);
 pageElement("settingsLogout").addEventListener("click", () => signOut());
 
@@ -536,6 +538,52 @@ async function handleRequestAction(event) {
   }
 }
 
+/* ---------- Log Audit ---------- */
+
+function canViewAudit() {
+  return ["SUPER_ADMIN", "ADMIN_STOR"].includes(currentApplicationUser?.role);
+}
+
+function prettyJson(text) {
+  if (!text) return "";
+  try { return JSON.stringify(JSON.parse(text), null, 1); } catch { return text; }
+}
+
+async function loadAudit() {
+  setPageState("audit", "loading", "Memuatkan log audit…");
+  const params = new URLSearchParams({ limit: "500" });
+  const search = pageElement("auditSearch").value.trim();
+  const module = pageElement("auditModule").value;
+  const from = pageElement("auditFrom").value;
+  const to = pageElement("auditTo").value;
+  if (search) params.set("search", search);
+  if (module) params.set("module", module);
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  try {
+    const { response, data } = await apiRequest(`/api/audit?${params}`);
+    if (!response.ok || data.success !== true) {
+      setPageState("audit", "error", data.error === "ROLE_NOT_ALLOWED" ? "Peranan anda tidak dibenarkan melihat log audit." : "Log audit tidak dapat dimuatkan.");
+      return;
+    }
+    const select = pageElement("auditModule");
+    select.innerHTML = '<option value="">Semua modul</option>' + data.modules.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("");
+    select.value = data.modules.includes(module) ? module : "";
+    pageElement("auditSummary").textContent = `${numberText(data.count)} daripada ${numberText(data.total)} rekod`;
+    pageElement("auditRows").innerHTML = data.audits.map((audit) => `<tr>
+      <td>${escapeHtml(formatTransactionDate(audit.timestamp))}</td>
+      <td>${escapeHtml(audit.userName || "—")}<small>${escapeHtml(audit.userEmail)}</small></td>
+      <td><b>${escapeHtml(audit.action)}</b><small>${escapeHtml(audit.module)}</small></td>
+      <td>${escapeHtml(audit.recordId)}</td>
+      <td>${escapeHtml(audit.catatan || "—")}</td>
+      <td>${audit.before || audit.after ? `<details><summary>Lihat</summary>${audit.before ? `<p>Sebelum</p><pre>${escapeHtml(prettyJson(audit.before))}</pre>` : ""}${audit.after ? `<p>Selepas</p><pre>${escapeHtml(prettyJson(audit.after))}</pre>` : ""}</details>` : "—"}</td>
+    </tr>`).join("") || '<tr><td colspan="6" class="empty-state">Tiada rekod sepadan.</td></tr>';
+    setPageState("audit", "ready", "");
+  } catch {
+    setPageState("audit", "error", "Log audit tidak dapat dimuatkan. Cuba lagi.");
+  }
+}
+
 /* ---------- Pendaftaran & acara ---------- */
 
 registerExtraView("#stok-semasa", { title: "Stok Semasa", onShow: renderStock });
@@ -576,6 +624,7 @@ function openFromRow(event) {
 });
 
 document.addEventListener("estor:data", () => {
+  pageElement("auditNav").hidden = !canViewAudit();
   const hash = currentHash();
   if (hash === "#stok-semasa") renderStock();
   if (hash === "#carian") renderSearch();

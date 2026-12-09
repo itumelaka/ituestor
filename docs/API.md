@@ -69,6 +69,7 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
 | `PATCH /api/users/:userId` | Ya | Tidak | Tidak | Tidak |
 | `GET /api/items` | Ya | Ya | Ya | Ya |
+| `GET /api/audit` | Ya | Ya | Tidak | Tidak |
 | `GET /api/requests` | Semua | Semua | Semua | Sendiri |
 | `POST /api/requests` | Ya | Ya | Ya | Ya |
 | `POST /api/requests/:id/approve` / `reject` | Ya | Ya (bukan sendiri) | Tidak | Tidak |
@@ -391,3 +392,7 @@ Aliran status: `MENUNGGU` → `DILULUSKAN` → `DISERAHKAN`, atau `MENUNGGU` →
 - `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan) dan simpan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
 - `cancel`: pemohon sahaja, semasa `MENUNGGU`.
 - Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).
+
+## `GET /api/audit`
+
+ADMIN_STOR dan SUPER_ADMIN. Parameter: `search`, `module`, `from`, `to` (YYYY-MM-DD), `limit` (maks 500). Terbaru dahulu. `before`/`after` dipotong pada 4000 aksara. Respons turut mengandungi senarai `modules`.
