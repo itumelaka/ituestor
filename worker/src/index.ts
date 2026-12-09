@@ -13,10 +13,17 @@ interface Env {
 	GOOGLE_SERVICE_ACCOUNT_EMAIL: string;
 	GOOGLE_PRIVATE_KEY_ID: string;
 	GOOGLE_PRIVATE_KEY: string;
+	SESSION_NOT_BEFORE?: string;
+	RATE_LIMIT_AUTH?: RateLimit;
+	RATE_LIMIT_API?: RateLimit;
 }
 
-const ALLOWED_ORIGINS = new Set([
-	"https://itumelaka.github.io",
+interface RateLimit {
+	limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+const PRODUCTION_ORIGINS = new Set(["https://itumelaka.github.io"]);
+const DEVELOPMENT_ORIGINS = new Set([
 	"http://localhost:3000",
 	"http://localhost:5173",
 	"http://127.0.0.1:3000",
@@ -101,6 +108,7 @@ interface GoogleIdentity {
 interface VerifiedIdentity {
 	email: string;
 	nama: string;
+	issuedAt: number;
 }
 
 interface AuthorizedUser {
@@ -213,6 +221,67 @@ class ApiError extends Error {
 	}
 }
 
+function originFromUrl(value: string | undefined): string | null {
+	if (!value) return null;
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" ? url.origin : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Origin yang dibenarkan: APP_URL + GitHub Pages; localhost hanya bila APP_ENV bukan production. */
+function allowedOrigin(request: Request, env: Env): string | null {
+	const origin = request.headers.get("Origin");
+	if (!origin) return null;
+	if (PRODUCTION_ORIGINS.has(origin) || origin === originFromUrl(env.APP_URL)) return origin;
+	if (env.APP_ENV !== "production" && DEVELOPMENT_ORIGINS.has(origin)) return origin;
+	return null;
+}
+
+const SECURITY_HEADERS: Record<string, string> = {
+	"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+	"Cache-Control": "no-store",
+	"Cross-Origin-Resource-Policy": "cross-origin",
+	"Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+	"Referrer-Policy": "no-referrer",
+	"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+	"X-Content-Type-Options": "nosniff",
+	"X-Frame-Options": "DENY",
+};
+
+function withSecurityHeaders(response: Response): Response {
+	const headers = new Headers(response.headers);
+	for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
+}
+
+function clientKey(request: Request): string {
+	return request.headers.get("CF-Connecting-IP")?.trim() || "unknown";
+}
+
+/** Had kadar per IP. Binding pilihan: jika tiada (ujian/dev), had dilangkau. */
+async function rateLimited(request: Request, env: Env, pathname: string): Promise<boolean> {
+	const limiter = pathname.startsWith("/auth/")
+		? env.RATE_LIMIT_AUTH
+		: pathname.startsWith("/api/")
+			? env.RATE_LIMIT_API
+			: undefined;
+	if (!limiter) return false;
+	try {
+		const { success } = await limiter.limit({ key: `${pathname.startsWith("/auth/") ? "auth" : "api"}:${clientKey(request)}` });
+		return !success;
+	} catch (error) {
+		console.error(JSON.stringify({ message: "rate limiter failed", error: String(error) }));
+		return false;
+	}
+}
+
 function getCorsHeaders(origin: string): Headers {
 	return new Headers({
 		"Access-Control-Allow-Origin": origin,
@@ -224,7 +293,7 @@ function getCorsHeaders(origin: string): Headers {
 }
 
 function addCorsHeaders(response: Response, origin: string | null): Response {
-	if (!origin || !ALLOWED_ORIGINS.has(origin)) {
+	if (!origin) {
 		return response;
 	}
 
@@ -1191,6 +1260,25 @@ async function verifyGoogleIdToken(credential: string, env: Env): Promise<Google
 	};
 }
 
+/** Tarikh/masa (ISO atau epoch saat). Token yang dikeluarkan sebelum ini ditolak. */
+function revocationEpoch(value: unknown): number {
+	const text = String(value ?? "").trim();
+	if (!text) return 0;
+	if (/^\d+$/.test(text)) return Number(text);
+	const parsed = Date.parse(text);
+	return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
+}
+
+/** Suis bunuh global: tetapkan var SESSION_NOT_BEFORE untuk log keluar semua pengguna. */
+function sessionNotBefore(env: Env): number {
+	return revocationEpoch(env.SESSION_NOT_BEFORE);
+}
+
+/** Lajur pilihan USERS.SESI_SAH_SELEPAS: token lebih awal daripada nilai ini dibatalkan. */
+function assertSessionNotRevoked(identity: VerifiedIdentity, record: Record<string, string>): void {
+	if (identity.issuedAt < revocationEpoch(record.SESI_SAH_SELEPAS)) throw invalidToken();
+}
+
 async function sessionKey(env: Env): Promise<CryptoKey> {
 	if (!env.SESSION_SECRET || env.SESSION_SECRET.length < MIN_SESSION_SECRET_LENGTH) {
 		throw new ApiError(500, "AUTH_CONFIG_ERROR", "Konfigurasi pengesahan tidak lengkap.");
@@ -1251,7 +1339,11 @@ async function verifySessionToken(
 	if (
 		payload.iss !== SESSION_ISSUER ||
 		typeof payload.exp !== "number" ||
+		typeof payload.iat !== "number" ||
 		payload.exp < now ||
+		payload.iat > now + CLOCK_SKEW_SECONDS ||
+		payload.exp - payload.iat > SESSION_TTL_SECONDS + CLOCK_SKEW_SECONDS ||
+		payload.iat < sessionNotBefore(env) ||
 		!email
 	) {
 		throw invalidToken();
@@ -1260,6 +1352,7 @@ async function verifySessionToken(
 	return {
 		email,
 		nama: cleanDisplayText(payload.name, 160) || email.split("@")[0] || "Pengguna eSTOR",
+		issuedAt: payload.iat,
 	};
 }
 
@@ -1386,6 +1479,7 @@ async function meRoute(request: Request, env: Env): Promise<Response> {
 		return pendingAccessResponse(userFromRecord(record), true);
 	}
 
+	assertSessionNotRevoked(identity, record);
 	const user = userFromRecord(record);
 	if (user.status === "MENUNGGU") {
 		await ensureAccessRequestAudit(env, googleAccessToken, record);
@@ -1426,6 +1520,7 @@ async function authorizeRequest(
 		);
 	}
 
+	assertSessionNotRevoked(identity, record);
 	const user = userFromRecord(record);
 	const status = user.status;
 	if (status === "MENUNGGU") {
@@ -2011,6 +2106,27 @@ async function sendAccessApprovedEmail(
 		}));
 		return { sent: false, reason: "FAILED" };
 	}
+}
+
+/** Log keluar semua peranti untuk pengguna semasa (tulis USERS.SESI_SAH_SELEPAS). */
+async function revokeOwnSessionsRoute(request: Request, env: Env): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	const usersData = await getSheetValues(env, env.USERS_SHEET, authorization.googleAccessToken);
+	const columnIndex = sheetHeaders(usersData).indexOf("SESI_SAH_SELEPAS");
+	if (columnIndex < 0) {
+		throw new ApiError(
+			409,
+			"SESSION_REVOCATION_UNAVAILABLE",
+			"Lajur SESI_SAH_SELEPAS belum ditambah dalam tab USERS.",
+		);
+	}
+	const recordIndex = rowsToRecords(usersData).findIndex(
+		(candidate) => normalizeEmail(candidate.EMAIL) === authorization.user.email,
+	);
+	if (recordIndex < 0) throw new ApiError(404, "USER_NOT_FOUND", "Pengguna tidak ditemui.");
+	const revokedAt = new Date(Date.now() + 1000).toISOString();
+	await updateSheetCell(env, env.USERS_SHEET, authorization.googleAccessToken, columnIndex, recordIndex + 2, revokedAt);
+	return Response.json({ success: true, revokedAt });
 }
 
 async function userListRoute(request: Request, env: Env): Promise<Response> {
@@ -2690,282 +2806,315 @@ async function outgoingTransactionRoute(
 	);
 }
 
-export default {
-	async fetch(request, env): Promise<Response> {
-		const origin = request.headers.get("Origin");
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+	const origin = allowedOrigin(request, env);
 
-		if (request.method === "OPTIONS") {
-			if (!origin || !ALLOWED_ORIGINS.has(origin)) {
-				return Response.json(
-					{
-						error: "CORS_ORIGIN_DENIED",
-						message: "Origin tidak dibenarkan.",
+	if (request.method === "OPTIONS") {
+		if (!origin) {
+			return Response.json(
+				{
+					error: "CORS_ORIGIN_DENIED",
+					message: "Origin tidak dibenarkan.",
+				},
+				{
+					status: 403,
+					headers: {
+						Vary: "Origin",
 					},
-					{
-						status: 403,
-						headers: {
-							Vary: "Origin",
-						},
-					},
-				);
-			}
-
-			return new Response(null, {
-				status: 204,
-				headers: getCorsHeaders(origin),
-			});
+				},
+			);
 		}
 
-		const url = new URL(request.url);
+		return new Response(null, {
+			status: 204,
+			headers: getCorsHeaders(origin),
+		});
+	}
 
-		if (request.method === "POST" && url.pathname === "/auth/google") {
-			try {
-				return addCorsHeaders(await googleSignInRoute(request, env), origin);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(500, "INTERNAL_ERROR", "Log masuk tidak dapat diproses.");
-				if (apiError.status >= 500) console.error(JSON.stringify({
-					message: "google sign-in failed",
+	const url = new URL(request.url);
+
+	if (await rateLimited(request, env, url.pathname)) {
+		const limited = Response.json(
+			{
+				success: false,
+				error: "RATE_LIMITED",
+				message: "Terlalu banyak permintaan. Cuba lagi sebentar.",
+			},
+			{ status: 429, headers: { "Retry-After": "60" } },
+		);
+		return addCorsHeaders(limited, origin);
+	}
+
+	if (request.method === "POST" && url.pathname === "/auth/google") {
+		try {
+			return addCorsHeaders(await googleSignInRoute(request, env), origin);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "INTERNAL_ERROR", "Log masuk tidak dapat diproses.");
+			if (apiError.status >= 500) console.error(JSON.stringify({
+				message: "google sign-in failed",
+				code: apiError.code,
+				path: url.pathname,
+				status: apiError.status,
+			}));
+			return addCorsHeaders(errorResponse(apiError), origin);
+		}
+	}
+
+	if (request.method === "GET" && url.pathname === "/health") {
+		return addCorsHeaders(Response.json({
+			service: "ITU eSTOR API",
+			status: "running",
+			environment: env.APP_ENV,
+			timestamp: new Date().toISOString(),
+		}), origin);
+	}
+
+	if (
+		request.method === "GET" &&
+		(url.pathname === "/api/me" || url.pathname === "/api/items")
+	) {
+		try {
+			return addCorsHeaders(
+				url.pathname === "/api/me"
+					? await meRoute(request, env)
+					: await protectedRoute(request, env, url.pathname),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(
+					500,
+					"INTERNAL_ERROR",
+					"Ralat dalaman berlaku.",
+				);
+
+			if (apiError.status >= 500) {
+				console.error(JSON.stringify({
+					message: "protected route failed",
 					code: apiError.code,
 					path: url.pathname,
 					status: apiError.status,
 				}));
-				return addCorsHeaders(errorResponse(apiError), origin);
 			}
+			return addCorsHeaders(errorResponse(apiError), origin);
 		}
+	}
 
-		if (request.method === "GET" && url.pathname === "/health") {
-			return addCorsHeaders(Response.json({
-				service: "ITU eSTOR API",
-				status: "running",
-				environment: env.APP_ENV,
-				timestamp: new Date().toISOString(),
-			}), origin);
+	if (request.method === "POST" && url.pathname === "/api/sessions/revoke") {
+		try {
+			return addCorsHeaders(await revokeOwnSessionsRoute(request, env), origin);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "INTERNAL_ERROR", "Sesi tidak dapat dibatalkan.");
+			if (apiError.status >= 500) console.error(JSON.stringify({
+				message: "session revoke failed",
+				code: apiError.code,
+				path: url.pathname,
+				status: apiError.status,
+			}));
+			return addCorsHeaders(errorResponse(apiError), origin);
 		}
+	}
 
-		if (
-			request.method === "GET" &&
-			(url.pathname === "/api/me" || url.pathname === "/api/items")
-		) {
-			try {
-				return addCorsHeaders(
-					url.pathname === "/api/me"
-						? await meRoute(request, env)
-						: await protectedRoute(request, env, url.pathname),
-					origin,
-				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(
-						500,
-						"INTERNAL_ERROR",
-						"Ralat dalaman berlaku.",
-					);
-
-				if (apiError.status >= 500) {
-					console.error(JSON.stringify({
-						message: "protected route failed",
-						code: apiError.code,
-						path: url.pathname,
-						status: apiError.status,
-					}));
-				}
-				return addCorsHeaders(errorResponse(apiError), origin);
-			}
+	if (request.method === "GET" && url.pathname === "/api/users") {
+		try {
+			return addCorsHeaders(await userListRoute(request, env), origin);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "INTERNAL_ERROR", "Pengguna tidak dapat dimuatkan.");
+			if (apiError.status >= 500) console.error(JSON.stringify({
+				message: "user list route failed",
+				code: apiError.code,
+				path: url.pathname,
+				status: apiError.status,
+			}));
+			return addCorsHeaders(errorResponse(apiError), origin);
 		}
+	}
 
-		if (request.method === "GET" && url.pathname === "/api/users") {
-			try {
-				return addCorsHeaders(await userListRoute(request, env), origin);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(500, "INTERNAL_ERROR", "Pengguna tidak dapat dimuatkan.");
-				if (apiError.status >= 500) console.error(JSON.stringify({
-					message: "user list route failed",
+	const accessDecisionMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/(approve|reject)$/);
+	if (request.method === "POST" && accessDecisionMatch) {
+		try {
+			return addCorsHeaders(
+				await decideAccessRoute(
+					request,
+					env,
+					accessDecisionMatch[1],
+					accessDecisionMatch[2] as "approve" | "reject",
+				),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "WRITE_FAILED", "Keputusan akses tidak dapat disimpan.");
+			const safeError = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Keputusan akses tidak dapat disimpan.")
+				: apiError;
+			if (safeError.status >= 500) console.error(JSON.stringify({
+				message: "access decision route failed",
+				code: safeError.code,
+				path: url.pathname,
+				status: safeError.status,
+			}));
+			return addCorsHeaders(errorResponse(safeError), origin);
+		}
+	}
+
+	if (request.method === "GET" && url.pathname === "/api/transactions") {
+		try {
+			return addCorsHeaders(
+				await transactionListRoute(request, env, url),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "INTERNAL_ERROR", "Transaksi tidak dapat dimuatkan.");
+			if (apiError.status >= 500) {
+				console.error(JSON.stringify({
+					message: "transaction list route failed",
 					code: apiError.code,
 					path: url.pathname,
 					status: apiError.status,
 				}));
-				return addCorsHeaders(errorResponse(apiError), origin);
 			}
+			return addCorsHeaders(errorResponse(apiError), origin);
 		}
+	}
 
-		const accessDecisionMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/(approve|reject)$/);
-		if (request.method === "POST" && accessDecisionMatch) {
-			try {
-				return addCorsHeaders(
-					await decideAccessRoute(
-						request,
-						env,
-						accessDecisionMatch[1],
-						accessDecisionMatch[2] as "approve" | "reject",
-					),
-					origin,
+	if (
+		request.method === "POST" &&
+		url.pathname === "/api/items"
+	) {
+		try {
+			return addCorsHeaders(
+				await createItemRoute(request, env),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(
+					500,
+					"WRITE_FAILED",
+					"Item tidak dapat disimpan.",
 				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(500, "WRITE_FAILED", "Keputusan akses tidak dapat disimpan.");
-				const safeError = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
-					? new ApiError(500, "WRITE_FAILED", "Keputusan akses tidak dapat disimpan.")
-					: apiError;
-				if (safeError.status >= 500) console.error(JSON.stringify({
-					message: "access decision route failed",
+			const safeError = apiError.status >= 500 &&
+					!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Item tidak dapat disimpan.")
+				: apiError;
+
+			if (safeError.status >= 500) {
+				console.error(JSON.stringify({
+					message: "create item route failed",
 					code: safeError.code,
 					path: url.pathname,
 					status: safeError.status,
 				}));
-				return addCorsHeaders(errorResponse(safeError), origin);
 			}
+			return addCorsHeaders(errorResponse(safeError), origin);
 		}
+	}
 
-		if (request.method === "GET" && url.pathname === "/api/transactions") {
-			try {
-				return addCorsHeaders(
-					await transactionListRoute(request, env, url),
-					origin,
+	const itemStatusMatch = url.pathname.match(/^\/api\/items\/([^/]+)\/status$/);
+	const itemUpdateMatch = url.pathname.match(/^\/api\/items\/([^/]+)$/);
+	if ((request.method === "PATCH" && itemUpdateMatch) || (request.method === "POST" && itemStatusMatch)) {
+		try {
+			return addCorsHeaders(
+				request.method === "PATCH"
+					? await updateItemRoute(request, env, itemUpdateMatch![1])
+					: await updateItemStatusRoute(request, env, itemStatusMatch![1]),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError ? error : new ApiError(500, "WRITE_FAILED", "Item tidak dapat dikemas kini.");
+			const safeError = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Item tidak dapat dikemas kini.") : apiError;
+			if (safeError.status >= 500) console.error(JSON.stringify({ message: "manage item route failed", code: safeError.code, path: url.pathname, status: safeError.status }));
+			return addCorsHeaders(errorResponse(safeError), origin);
+		}
+	}
+
+	if (
+		request.method === "POST" &&
+		(url.pathname === "/api/transactions/in" || url.pathname === "/api/transactions/out")
+	) {
+		try {
+			return addCorsHeaders(
+				url.pathname.endsWith("/out")
+					? await outgoingTransactionRoute(request, env)
+					: await incomingTransactionRoute(request, env),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(
+					500,
+					"WRITE_FAILED",
+					"Transaksi tidak dapat disimpan.",
 				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(500, "INTERNAL_ERROR", "Transaksi tidak dapat dimuatkan.");
-				if (apiError.status >= 500) {
-					console.error(JSON.stringify({
-						message: "transaction list route failed",
-						code: apiError.code,
-						path: url.pathname,
-						status: apiError.status,
-					}));
-				}
-				return addCorsHeaders(errorResponse(apiError), origin);
+			const safeError = apiError.status >= 500 &&
+					!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat disimpan.")
+				: apiError;
+
+			if (safeError.status >= 500) {
+				console.error(JSON.stringify({
+					message: "inventory transaction route failed",
+					code: safeError.code,
+					path: url.pathname,
+					status: safeError.status,
+				}));
 			}
+			return addCorsHeaders(errorResponse(safeError), origin);
 		}
+	}
 
-		if (
-			request.method === "POST" &&
-			url.pathname === "/api/items"
-		) {
-			try {
-				return addCorsHeaders(
-					await createItemRoute(request, env),
-					origin,
-				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(
-						500,
-						"WRITE_FAILED",
-						"Item tidak dapat disimpan.",
-					);
-				const safeError = apiError.status >= 500 &&
-						!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
-					? new ApiError(500, "WRITE_FAILED", "Item tidak dapat disimpan.")
-					: apiError;
-
-				if (safeError.status >= 500) {
-					console.error(JSON.stringify({
-						message: "create item route failed",
-						code: safeError.code,
-						path: url.pathname,
-						status: safeError.status,
-					}));
-				}
-				return addCorsHeaders(errorResponse(safeError), origin);
+	const cancellationMatch = url.pathname.match(/^\/api\/transactions\/([^/]+)\/cancel$/);
+	if (request.method === "POST" && cancellationMatch) {
+		try {
+			return addCorsHeaders(
+				await cancelTransactionRoute(request, env, cancellationMatch[1]),
+				origin,
+			);
+		} catch (error) {
+			const apiError = error instanceof ApiError
+				? error
+				: new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat dibatalkan.");
+			const safeError = apiError.status >= 500 &&
+					!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat dibatalkan.")
+				: apiError;
+			if (safeError.status >= 500) {
+				console.error(JSON.stringify({
+					message: "cancel transaction route failed",
+					code: safeError.code,
+					path: url.pathname,
+					status: safeError.status,
+				}));
 			}
+			return addCorsHeaders(errorResponse(safeError), origin);
 		}
+	}
 
-		const itemStatusMatch = url.pathname.match(/^\/api\/items\/([^/]+)\/status$/);
-		const itemUpdateMatch = url.pathname.match(/^\/api\/items\/([^/]+)$/);
-		if ((request.method === "PATCH" && itemUpdateMatch) || (request.method === "POST" && itemStatusMatch)) {
-			try {
-				return addCorsHeaders(
-					request.method === "PATCH"
-						? await updateItemRoute(request, env, itemUpdateMatch![1])
-						: await updateItemStatusRoute(request, env, itemStatusMatch![1]),
-					origin,
-				);
-			} catch (error) {
-				const apiError = error instanceof ApiError ? error : new ApiError(500, "WRITE_FAILED", "Item tidak dapat dikemas kini.");
-				const safeError = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
-					? new ApiError(500, "WRITE_FAILED", "Item tidak dapat dikemas kini.") : apiError;
-				if (safeError.status >= 500) console.error(JSON.stringify({ message: "manage item route failed", code: safeError.code, path: url.pathname, status: safeError.status }));
-				return addCorsHeaders(errorResponse(safeError), origin);
-			}
-		}
+	return addCorsHeaders(Response.json(
+		{
+			error: "NOT_FOUND",
+			message: "Endpoint tidak ditemui.",
+		},
+		{ status: 404 },
+	), origin);
+}
 
-		if (
-			request.method === "POST" &&
-			(url.pathname === "/api/transactions/in" || url.pathname === "/api/transactions/out")
-		) {
-			try {
-				return addCorsHeaders(
-					url.pathname.endsWith("/out")
-						? await outgoingTransactionRoute(request, env)
-						: await incomingTransactionRoute(request, env),
-					origin,
-				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(
-						500,
-						"WRITE_FAILED",
-						"Transaksi tidak dapat disimpan.",
-					);
-				const safeError = apiError.status >= 500 &&
-						!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
-					? new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat disimpan.")
-					: apiError;
-
-				if (safeError.status >= 500) {
-					console.error(JSON.stringify({
-						message: "inventory transaction route failed",
-						code: safeError.code,
-						path: url.pathname,
-						status: safeError.status,
-					}));
-				}
-				return addCorsHeaders(errorResponse(safeError), origin);
-			}
-		}
-
-		const cancellationMatch = url.pathname.match(/^\/api\/transactions\/([^/]+)\/cancel$/);
-		if (request.method === "POST" && cancellationMatch) {
-			try {
-				return addCorsHeaders(
-					await cancelTransactionRoute(request, env, cancellationMatch[1]),
-					origin,
-				);
-			} catch (error) {
-				const apiError = error instanceof ApiError
-					? error
-					: new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat dibatalkan.");
-				const safeError = apiError.status >= 500 &&
-						!["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
-					? new ApiError(500, "WRITE_FAILED", "Transaksi tidak dapat dibatalkan.")
-					: apiError;
-				if (safeError.status >= 500) {
-					console.error(JSON.stringify({
-						message: "cancel transaction route failed",
-						code: safeError.code,
-						path: url.pathname,
-						status: safeError.status,
-					}));
-				}
-				return addCorsHeaders(errorResponse(safeError), origin);
-			}
-		}
-
-		return addCorsHeaders(Response.json(
-			{
-				error: "NOT_FOUND",
-				message: "Endpoint tidak ditemui.",
-			},
-			{ status: 404 },
-		), origin);
+export default {
+	async fetch(request, env): Promise<Response> {
+		return withSecurityHeaders(await handleRequest(request, env));
 	},
 } satisfies ExportedHandler<Env>;

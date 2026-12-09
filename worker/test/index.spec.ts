@@ -116,7 +116,7 @@ async function createTestPrivateKey(): Promise<string> {
 	)) as CryptoKeyPair;
 
 	const privateKey = await crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
-	const bytes = new Uint8Array(privateKey);
+	const bytes = new Uint8Array(privateKey as ArrayBuffer);
 	let binary = "";
 
 	for (const byte of bytes) {
@@ -155,6 +155,7 @@ type TestUserRecord = {
 	email?: string;
 	role?: string;
 	status?: string;
+	sesiSahSelepas?: string;
 };
 
 type AuthenticatedFetchOptions = {
@@ -176,6 +177,7 @@ type AuthenticatedFetchOptions = {
 	failItemUpdate?: boolean;
 	failUserAppend?: boolean;
 	failUserUpdate?: boolean;
+	withSessionColumn?: boolean;
 };
 
 const USERS_HEADERS = [
@@ -264,7 +266,9 @@ function inventoryRows(count = 130): string[][] {
 
 function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 	const user = options.user === undefined ? activeUser() : options.user;
-	const users = (options.users ?? (user ? [user] : [])).map(userRow);
+	const users = (options.users ?? (user ? [user] : [])).map((record) =>
+		options.withSessionColumn ? [...userRow(record), record.sesiSahSelepas ?? ""] : userRow(record));
+	const usersHeaders = options.withSessionColumn ? [...USERS_HEADERS, "SESI_SAH_SELEPAS"] : USERS_HEADERS;
 	const itemHeaders = options.itemHeaders ?? ITEM_HEADERS;
 	const sourceRows = options.inventoryRows ?? inventoryRows();
 	const rows = options.itemHeaders
@@ -349,6 +353,20 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				return Response.json({ updatedRows: 1, updatedCells: 1 });
 			}
 
+			if (init?.method === "PUT" && decodedUrl.includes("/values/USERS!")) {
+				const match = decodedUrl.match(/USERS!([A-Z]+)(\d+)/);
+				if (!match) throw new Error(`Julat kemas kini tidak sah: ${decodedUrl}`);
+				const columnIndex = [...match[1]].reduce(
+					(value, character) => value * 26 + character.charCodeAt(0) - 64,
+					0,
+				) - 1;
+				const rowIndex = Number(match[2]) - 2;
+				const body = JSON.parse(String(init?.body)) as { values: string[][] };
+				if (!users[rowIndex]) throw new Error("Baris pengguna tidak wujud.");
+				users[rowIndex][columnIndex] = String(body.values[0]?.[0] ?? "");
+				return Response.json({ updatedRows: 1, updatedCells: 1 });
+			}
+
 			if (decodedUrl.includes("/values/USERS!A:Z:append")) {
 				if (options.failUserAppend) return Response.json({ error: "write failed" }, { status: 500 });
 				const body = JSON.parse(String(init?.body)) as { values: string[][] };
@@ -360,7 +378,7 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				return Response.json({
 					range: `USERS!A1:G${users.length + 1}`,
 					majorDimension: "ROWS",
-					values: [USERS_HEADERS, ...users],
+					values: [usersHeaders, ...users],
 				});
 			}
 
@@ -438,7 +456,7 @@ async function dispatch(
 		body,
 	});
 	const context = createExecutionContext();
-	const response = await worker.fetch(request, { ...createTestEnv(), ...envOverrides }, context);
+	const response = await worker.fetch(request, { ...createTestEnv(), ...envOverrides } as unknown as Env);
 
 	await waitOnExecutionContext(context);
 	return response;
@@ -2535,10 +2553,10 @@ describe("ITU eSTOR Worker", () => {
 		expect(response.headers.get("Access-Control-Max-Age")).toBe("86400");
 	});
 
-	it("allows a configured localhost origin", async () => {
+	it("allows a localhost origin outside production", async () => {
 		const response = await dispatch("/health", "GET", {
 			Origin: LOCAL_ORIGIN,
-		});
+		}, undefined, { APP_ENV: "development" });
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
@@ -2603,5 +2621,129 @@ describe("ITU eSTOR Worker", () => {
 		});
 
 		expect(response.headers.get("Vary")).toBe("Origin");
+	});
+	describe("security hardening", () => {
+		it("denies localhost origins in production", async () => {
+			const response = await dispatch("/api/items", "OPTIONS", {
+				Origin: LOCAL_ORIGIN,
+				"Access-Control-Request-Method": "GET",
+			});
+			expect(response.status).toBe(403);
+			expect(response.headers.has("Access-Control-Allow-Origin")).toBe(false);
+		});
+
+		it("allows the APP_URL origin", async () => {
+			const response = await dispatch("/health", "GET", {
+				Origin: "https://estor.example.org",
+			}, undefined, { APP_URL: "https://estor.example.org/app/" });
+			expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://estor.example.org");
+		});
+
+		it("adds security headers to every response", async () => {
+			for (const response of [
+				await dispatch("/health", "GET", { Origin: PRODUCTION_ORIGIN }),
+				await dispatch("/tiada", "GET"),
+				await dispatch("/api/items", "OPTIONS", { Origin: DISALLOWED_ORIGIN }),
+				await dispatch("/api/items", "GET"),
+			]) {
+				expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+				expect(response.headers.get("Cache-Control")).toBe("no-store");
+				expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+				expect(response.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+				expect(response.headers.get("Strict-Transport-Security")).toContain("max-age=");
+				expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+			}
+		});
+
+		it("rate limits sign-in per client IP", async () => {
+			const keys: string[] = [];
+			const limiter = { limit: vi.fn(async ({ key }: { key: string }) => { keys.push(key); return { success: false }; }) };
+			const response = await dispatch("/auth/google", "POST", {
+				"Content-Type": "application/json",
+				Origin: PRODUCTION_ORIGIN,
+				"CF-Connecting-IP": "203.0.113.7",
+			}, JSON.stringify({ credential: "x" }), { RATE_LIMIT_AUTH: limiter });
+			expect(response.status).toBe(429);
+			expect(response.headers.get("Retry-After")).toBe("60");
+			expect(response.headers.get("Access-Control-Allow-Origin")).toBe(PRODUCTION_ORIGIN);
+			expect(await response.json()).toMatchObject({ error: "RATE_LIMITED" });
+			expect(keys).toEqual(["auth:203.0.113.7"]);
+		});
+
+		it("rate limits API requests with the API limiter", async () => {
+			const authLimiter = { limit: vi.fn(async () => ({ success: true })) };
+			const apiLimiter = { limit: vi.fn(async () => ({ success: false })) };
+			const response = await dispatch("/api/items", "GET", bearerHeaders(), undefined, {
+				RATE_LIMIT_AUTH: authLimiter,
+				RATE_LIMIT_API: apiLimiter,
+			});
+			expect(response.status).toBe(429);
+			expect(apiLimiter.limit).toHaveBeenCalledOnce();
+			expect(authLimiter.limit).not.toHaveBeenCalled();
+		});
+
+		it("fails open when the limiter errors", async () => {
+			mockAuthenticatedFetch();
+			const limiter = { limit: vi.fn(async () => { throw new Error("down"); }) };
+			const response = await dispatch("/api/me", "GET", bearerHeaders(), undefined, { RATE_LIMIT_API: limiter });
+			expect(response.status).toBe(200);
+		});
+
+		it("rejects session tokens without a valid iat or with an oversized lifetime", async () => {
+			mockAuthenticatedFetch();
+			const now = Math.floor(Date.now() / 1000);
+			for (const overrides of [
+				{ iat: undefined },
+				{ iat: now + 3600 },
+				{ iat: now - 60, exp: now + 7 * 24 * 3600 },
+			]) {
+				const token = await mintSessionToken(TEST_USER_EMAIL, overrides);
+				const response = await dispatch("/api/me", "GET", bearerHeaders(token));
+				expect(response.status).toBe(401);
+			}
+		});
+
+		it("rejects tokens issued before SESSION_NOT_BEFORE", async () => {
+			mockAuthenticatedFetch();
+			const token = await mintSessionToken(TEST_USER_EMAIL, { iat: Math.floor(Date.now() / 1000) - 600 });
+			const notBefore = new Date(Date.now() - 60_000).toISOString();
+			const revoked = await dispatch("/api/me", "GET", bearerHeaders(token), undefined, { SESSION_NOT_BEFORE: notBefore });
+			expect(revoked.status).toBe(401);
+			const fresh = await dispatch("/api/me", "GET", bearerHeaders(), undefined, { SESSION_NOT_BEFORE: "1" });
+			expect(fresh.status).toBe(200);
+		});
+
+		it("rejects tokens issued before the user's SESI_SAH_SELEPAS", async () => {
+			mockAuthenticatedFetch({
+				withSessionColumn: true,
+				user: activeUser({ sesiSahSelepas: new Date(Date.now() + 60_000).toISOString() }),
+			});
+			const me = await dispatch("/api/me", "GET", bearerHeaders());
+			expect(me.status).toBe(401);
+			const items = await dispatch("/api/items", "GET", bearerHeaders());
+			expect(items.status).toBe(401);
+		});
+
+		it("revokes all of the caller's sessions", async () => {
+			mockAuthenticatedFetch({ withSessionColumn: true });
+			const token = await mintSessionToken(TEST_USER_EMAIL, { iat: Math.floor(Date.now() / 1000) - 5 });
+			const revoke = await dispatch("/api/sessions/revoke", "POST", { ...bearerHeaders(token), Origin: PRODUCTION_ORIGIN });
+			expect(revoke.status).toBe(200);
+			expect(await revoke.json()).toMatchObject({ success: true });
+			const after = await dispatch("/api/me", "GET", bearerHeaders(token));
+			expect(after.status).toBe(401);
+		});
+
+		it("reports when the revocation column is missing", async () => {
+			mockAuthenticatedFetch();
+			const revoke = await dispatch("/api/sessions/revoke", "POST", bearerHeaders());
+			expect(revoke.status).toBe(409);
+			expect(await revoke.json()).toMatchObject({ error: "SESSION_REVOCATION_UNAVAILABLE" });
+		});
+
+		it("requires a session to revoke", async () => {
+			const revoke = await dispatch("/api/sessions/revoke", "POST");
+			expect(revoke.status).toBe(401);
+		});
 	});
 });
