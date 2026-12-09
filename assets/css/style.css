@@ -767,3 +767,19 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 }
 .user-edit-controls input { min-width: 150px; min-height: 38px; padding: 6px 10px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; font: inherit; font-size: 12px; }
 @media (max-width: 900px) { .estor-grid { grid-template-columns: 1fr; } }
+.estor-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; }
+.estor-summary dd { margin: 4px 0 0; font-size: 18px; font-weight: 900; color: var(--blue-dark); }
+.estor-clickable tbody tr[data-item-id], .estor-clickable tbody tr[data-transaction-id] { cursor: pointer; }
+.estor-clickable tbody tr[data-item-id]:hover, .estor-clickable tbody tr[data-transaction-id]:hover { background: #f2eadf; }
+.estor-check-inline { align-self: end; min-height: 38px; align-items: center; text-transform: none; font-size: 12px; }
+.estor-note { margin: 10px 0 0; font-weight: 900; }
+.estor-card h2 small { color: var(--muted); font-size: 11px; font-weight: 700; }
+.estor-page > .estor-card { margin-top: 13px; }
+@media (max-width: 900px) { .estor-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media print {
+  .sidebar, .topbar, .estor-no-print, .data-state, .help-button, .menu-toggle { display: none !important; }
+  .estor-card { box-shadow: none; break-inside: avoid; }
+  body { background: #fff; }
+}
+.estor-form input[type="checkbox"], .estor-check input { width: 18px; height: 18px; min-height: 0; padding: 0; flex: 0 0 auto; }
+.estor-check-inline { display: flex; flex-direction: row; gap: 8px; }

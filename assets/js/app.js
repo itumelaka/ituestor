@@ -1097,6 +1097,7 @@ function mergeConfirmedItem(item) {
     statusStok: "HABIS"
   }];
   inventoryLoaded = true;
+  document.dispatchEvent(new Event("estor:data"));
   renderDashboard(loadedItems, loadedItems.length);
   populateRegisterFilters();
   populateIncomingItems();
@@ -2054,6 +2055,7 @@ async function loadTransactionsData(accessToken) {
     }
     loadedTransactions = data.transactions.slice();
     transactionsLoaded = true;
+    document.dispatchEvent(new Event("estor:data"));
     elements.todayTransactionCount.textContent = Number(data.summary?.todaySah || 0).toLocaleString("ms-MY");
     populateTransactionTypes();
     renderTransactions();
@@ -2295,6 +2297,7 @@ async function loadDashboardData(accessToken) {
     if (data.success !== true || !Array.isArray(data.items)) throw new Error("Respons API tidak sah");
     loadedItems = data.items.slice();
     inventoryLoaded = true;
+    document.dispatchEvent(new Event("estor:data"));
     renderDashboard(loadedItems, data.count);
     populateRegisterFilters();
     populateIncomingItems();
