@@ -60,6 +60,7 @@
         <a class="nav-link" href="#laporan"><span>📊</span>Laporan</a>
         <a class="nav-link" href="#carian"><span>🔍</span>Carian</a>
         <a class="nav-link" id="userManagementNav" href="#pengguna" hidden><span>👥</span>Pengguna</a>
+        <a class="nav-link" id="auditNav" href="#audit" hidden><span>🛡️</span>Log Audit</a>
         <a class="nav-link" href="#tetapan"><span>⚙️</span>Tetapan</a>
       </nav>
 
@@ -127,12 +128,12 @@
           <article class="stat green"><div><span>NILAI STOK SEMASA</span><strong id="knownStockValue">—</strong><small>Berdasarkan stok semasa terhitung</small></div><i>💵</i></article>
           <article class="stat yellow"><div><span>STOK RENDAH</span><strong id="lowStockCount">—</strong><small>Item</small></div><i>⚠️</i></article>
           <article class="stat red"><div><span>STOK HABIS</span><strong id="outOfStockCount">—</strong><small>Item</small></div><i>❌</i></article>
-          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong class="inactive-value">Belum aktif</strong><small>Modul permohonan</small></div><i>📋</i></article>
+          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong id="requestPendingCount">—</strong><small>Menunggu kelulusan</small></div><i>📋</i></article>
           <article class="stat sky"><div><span>TRANSAKSI HARI INI</span><strong id="todayTransactionCount">—</strong><small>Transaksi SAH</small></div><i>↕️</i></article>
         </section>
 
         <section class="panel-grid">
-          <article class="panel category-panel" id="stok-semasa">
+          <article class="panel category-panel" id="stokKategoriPanel">
             <h3>RINGKASAN STOK MENGIKUT KATEGORI</h3>
             <div class="category-body">
               <div class="donut" id="categoryDonut" role="img" aria-label="Carta kategori sedang dimuatkan">
@@ -170,10 +171,10 @@
           <div class="quick-row">
             <button class="quick quick-blue" id="quickBarangMasuk" type="button"><i>📥</i><span>BARANG<br>MASUK</span></button>
             <button class="quick quick-green" id="quickBarangKeluar" type="button"><i>📤</i><span>BARANG<br>KELUAR</span></button>
-            <button class="quick quick-yellow" type="button"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
-            <button class="quick quick-purple" type="button"><i>📊</i><span>LAPORAN</span></button>
-            <button class="quick quick-sky" type="button"><i>🔍</i><span>CARI ITEM</span></button>
-            <button class="quick quick-mint" type="button"><i>▦</i><span>IMBAS QR ITEM</span></button>
+            <button class="quick quick-yellow" type="button" data-go="#permohonan"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
+            <button class="quick quick-purple" type="button" data-go="#laporan"><i>📊</i><span>LAPORAN</span></button>
+            <button class="quick quick-sky" type="button" data-go="#carian"><i>🔍</i><span>CARI ITEM</span></button>
+            <button class="quick quick-mint" type="button" data-go="#carian" title="Imbas QR belum tersedia: guna Carian"><i>▦</i><span>IMBAS QR ITEM</span></button>
           </div>
         </section>
       </main>
@@ -516,7 +517,7 @@
           <div>
             <p class="eyebrow">KAWALAN AKSES</p>
             <h1>Pengurusan Pengguna</h1>
-            <p>Luluskan permohonan log masuk Google dan tetapkan peranan pengguna eSTOR.</p>
+            <p>Luluskan permohonan log masuk Google, tukar peranan atau gantung akses pengguna. Setiap perubahan direkod dalam audit.</p>
           </div>
           <span class="register-icon" aria-hidden="true">👥</span>
         </section>
@@ -537,6 +538,259 @@
           </div>
           <div class="item-cards user-cards" id="userManagementCards"></div>
         </section>
+      </main>
+
+      <main id="permohonan" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">PERMOHONAN BARANG</p>
+            <h1>Permohonan</h1>
+            <p>Mohon barang dari stor. Pentadbir stor meluluskan, kemudian barang diserahkan dan direkod sebagai Barang Keluar secara automatik.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">📝</span>
+        </section>
+
+        <div class="data-state is-ready" id="requestState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="requestStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide" aria-labelledby="requestFormTitle">
+          <h2 id="requestFormTitle">Mohon barang</h2>
+          <form class="estor-form" id="requestForm">
+            <label>Cari item<input type="search" id="requestItemSearch" placeholder="Nama atau ID item"></label>
+            <label>Item<select id="requestItem" required><option value="">Pilih item</option></select></label>
+            <label>Kuantiti<input type="number" id="requestQuantity" min="1" step="any" required></label>
+            <label>Bahagian / unit<input type="text" id="requestUnit" maxlength="120" required placeholder="Contoh: Unit Ternakan"></label>
+            <label>Tujuan<input type="text" id="requestPurpose" maxlength="300" required placeholder="Contoh: Kegunaan kursus"></label>
+            <label>Catatan (pilihan)<input type="text" id="requestNote" maxlength="300" placeholder="Contoh: Perlu sebelum Isnin"></label>
+            <div class="estor-actions"><button type="submit" class="estor-button primary" id="requestSubmit">Hantar permohonan</button></div>
+          </form>
+        </section>
+
+        <section class="estor-card wide" aria-labelledby="requestListTitle">
+          <div class="result-bar estor-result-bar">
+            <h2 id="requestListTitle">Permohonan</h2>
+            <p id="requestSummary"></p>
+            <label class="estor-inline-filter">Status
+              <select id="requestStatusFilter">
+                <option value="">Semua</option><option>MENUNGGU</option><option>DILULUSKAN</option><option>DISERAHKAN</option><option>DITOLAK</option><option>DIBATALKAN</option>
+              </select>
+            </label>
+          </div>
+          <div class="estor-table-wrap">
+            <table class="estor-table request-table">
+              <thead><tr><th>Tarikh</th><th>Pemohon</th><th>Item &amp; tujuan</th><th class="num">Kuantiti</th><th>Status</th><th>Tindakan</th></tr></thead>
+              <tbody id="requestRows"><tr><td colspan="6" class="empty-state">Menunggu data permohonan…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <main id="stok-semasa" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">INVENTORI</p>
+            <h1>Stok Semasa</h1>
+            <p>Baki semasa setiap item berdasarkan stok awal dan transaksi SAH. Klik baris untuk butiran.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">📦</span>
+        </section>
+
+        <div class="data-state is-ready" id="stockState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="stockStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide">
+          <div class="estor-form">
+            <label>Cari<input type="search" id="stockSearch" placeholder="ID, nama, kategori, unit"></label>
+            <label>Kategori<select id="stockCategory"><option value="">Semua kategori</option></select></label>
+            <label>Status stok<select id="stockStatus"><option value="">Semua</option><option>HABIS</option><option>RENDAH</option><option>TERSEDIA</option></select></label>
+            <label class="estor-check estor-check-inline"><input type="checkbox" id="stockIncludeInactive"> Termasuk item tidak aktif</label>
+          </div>
+          <dl class="item-details estor-summary" id="stockSummary"></dl>
+          <div class="estor-actions"><button type="button" class="estor-button" id="stockExport">Muat turun CSV</button></div>
+        </section>
+        <section class="estor-card wide">
+          <div class="estor-table-wrap">
+            <table class="estor-table estor-clickable">
+              <thead><tr><th>ID</th><th>Nama item</th><th>Kategori</th><th>Unit</th><th class="num">Stok semasa</th><th class="num">Minimum</th><th>Status</th><th class="num">Nilai</th></tr></thead>
+              <tbody id="stockRows"><tr><td colspan="8" class="empty-state">Menunggu data stok…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <main id="carian" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">CARIAN</p>
+            <h1>Carian</h1>
+            <p>Cari item dan transaksi mengikut ID, nama, bahagian, catatan atau pegawai.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">🔍</span>
+        </section>
+
+        <section class="estor-card wide">
+          <div class="estor-form">
+            <label>Kata kunci<input type="search" id="globalSearch" placeholder="Contoh: kertas, TXN-, Unit Ayam"></label>
+            <label>Skop<select id="globalSearchScope"><option value="">Item &amp; transaksi</option><option value="item">Item sahaja</option><option value="transaksi">Transaksi sahaja</option></select></label>
+          </div>
+          <p class="estor-note" id="searchSummary">Taip sekurang-kurangnya 2 aksara.</p>
+        </section>
+        <div class="estor-grid">
+          <section class="estor-card">
+            <h2>Item</h2>
+            <div class="estor-table-wrap"><table class="estor-table estor-clickable">
+              <thead><tr><th>ID</th><th>Nama</th><th>Kategori</th><th class="num">Baki</th><th>Status</th></tr></thead>
+              <tbody id="searchItemResults"></tbody>
+            </table></div>
+          </section>
+          <section class="estor-card">
+            <h2>Transaksi</h2>
+            <div class="estor-table-wrap"><table class="estor-table estor-clickable">
+              <thead><tr><th>Tarikh</th><th>Jenis</th><th>Item</th><th class="num">Kuantiti</th><th>Bahagian</th><th>Status</th></tr></thead>
+              <tbody id="searchTransactionResults"></tbody>
+            </table></div>
+          </section>
+        </div>
+      </main>
+
+      <main id="laporan" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">LAPORAN</p>
+            <h1>Laporan Stor</h1>
+            <p>Ringkasan pergerakan stok (transaksi SAH sahaja) dan nilai stok semasa mengikut kategori.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">📊</span>
+        </section>
+
+        <div class="data-state is-ready" id="reportState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="reportStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide estor-no-print">
+          <form class="estor-form" id="reportForm">
+            <label>Dari<input type="date" id="reportFrom" required></label>
+            <label>Hingga<input type="date" id="reportTo" required></label>
+            <label>Kategori<select id="reportCategory"><option value="">Semua kategori</option></select></label>
+            <div class="estor-actions">
+              <button type="submit" class="estor-button primary">Jana laporan</button>
+              <button type="button" class="estor-button" id="reportExport">CSV</button>
+              <button type="button" class="estor-button" id="reportPrint">Cetak</button>
+            </div>
+          </form>
+        </section>
+        <section class="estor-card wide">
+          <h2>Ringkasan <small id="reportPeriod"></small></h2>
+          <dl class="item-details estor-summary" id="reportSummary"></dl>
+        </section>
+        <section class="estor-card wide">
+          <h2>Pergerakan mengikut item</h2>
+          <div class="estor-table-wrap"><table class="estor-table">
+            <thead><tr><th>ID</th><th>Item</th><th>Kategori</th><th class="num">Masuk</th><th class="num">Nilai masuk</th><th class="num">Keluar</th><th>Unit</th></tr></thead>
+            <tbody id="reportItemRows"></tbody>
+          </table></div>
+        </section>
+        <div class="estor-grid">
+          <section class="estor-card">
+            <h2>Barang Keluar mengikut bahagian</h2>
+            <table class="estor-table"><thead><tr><th>Bahagian / pihak</th><th class="num">Transaksi</th><th class="num">Kuantiti</th></tr></thead>
+              <tbody id="reportUnitRows"></tbody></table>
+          </section>
+          <section class="estor-card">
+            <h2>Nilai stok semasa mengikut kategori</h2>
+            <table class="estor-table"><thead><tr><th>Kategori</th><th class="num">Item aktif</th><th class="num">Nilai</th><th class="num">Rendah</th><th class="num">Habis</th></tr></thead>
+              <tbody id="reportCategoryRows"></tbody></table>
+          </section>
+        </div>
+      </main>
+
+      <main id="audit" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">JEJAK AUDIT</p>
+            <h1>Log Audit</h1>
+            <p>Rekod setiap perubahan: siapa, bila, apa dan nilai sebelum/selepas. Log tidak boleh diubah dari aplikasi.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">🛡️</span>
+        </section>
+
+        <div class="data-state is-ready" id="auditState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="auditStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide">
+          <form class="estor-form" id="auditForm">
+            <label>Cari<input type="search" id="auditSearch" placeholder="Pengguna, tindakan, ID rekod, catatan"></label>
+            <label>Modul<select id="auditModule"><option value="">Semua modul</option></select></label>
+            <label>Dari<input type="date" id="auditFrom"></label>
+            <label>Hingga<input type="date" id="auditTo"></label>
+            <div class="estor-actions"><button type="submit" class="estor-button primary">Tapis</button></div>
+          </form>
+          <p class="estor-note" id="auditSummary"></p>
+        </section>
+
+        <section class="estor-card wide">
+          <div class="estor-table-wrap">
+            <table class="estor-table audit-table">
+              <thead><tr><th>Masa</th><th>Pengguna</th><th>Tindakan</th><th>Rekod</th><th>Catatan</th><th>Butiran</th></tr></thead>
+              <tbody id="auditRows"><tr><td colspan="6" class="empty-state">Menunggu log audit…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <main id="tetapan" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">AKAUN &amp; SISTEM</p>
+            <h1>Tetapan</h1>
+            <p>Profil anda, kawalan sesi dan maklumat sistem.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">⚙️</span>
+        </section>
+
+        <div class="data-state is-ready" id="settingsState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="settingsStateMessage"></span>
+        </div>
+
+        <div class="estor-grid">
+          <section class="estor-card" aria-labelledby="settingsProfileTitle">
+            <h2 id="settingsProfileTitle">Profil</h2>
+            <dl class="item-details" id="settingsProfile"></dl>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsSessionTitle">
+            <h2 id="settingsSessionTitle">Sesi &amp; keselamatan</h2>
+            <p>Sesi log masuk tamat sendiri selepas 12 jam. Jika telefon atau komputer hilang, batalkan semua sesi supaya peranti lain dilog keluar.</p>
+            <label class="estor-check"><input type="checkbox" id="revokeSessionsConfirm"> Saya faham semua peranti saya akan dilog keluar.</label>
+            <div class="estor-actions">
+              <button type="button" class="estor-button danger" id="revokeSessions">Log keluar semua peranti</button>
+              <button type="button" class="estor-button" id="settingsLogout">Log keluar peranti ini</button>
+            </div>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsSystemTitle">
+            <h2 id="settingsSystemTitle">Sistem</h2>
+            <dl class="item-details">
+              <div><dt>Status API</dt><dd id="settingsApiStatus">—</dd></div>
+              <div><dt>Log masuk</dt><dd>Google Sign-In</dd></div>
+              <div><dt>Pangkalan data</dt><dd>Google Sheets (melalui Worker)</dd></div>
+              <div><dt>Dokumen</dt><dd><a href="./privacy.html">Dasar Privasi</a> · <a href="./terms.html">Terma</a></dd></div>
+            </dl>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsRolesTitle">
+            <h2 id="settingsRolesTitle">Peranan pengguna</h2>
+            <table class="estor-table"><tbody id="settingsRoles"></tbody></table>
+          </section>
+        </div>
       </main>
     </div>
   </div>
@@ -637,5 +891,6 @@
   <button class="help-button" type="button" aria-label="Bantuan"><b>?</b><span>BANTUAN</span></button>
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script src="./assets/js/app.js"></script>
+  <script src="./assets/js/pages.js"></script>
 </body>
 </html>

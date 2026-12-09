@@ -115,20 +115,18 @@ Selepas pembatalan, stok Bateri D kembali kepada 0, nilai kembali kepada RM0.00,
 2. Tab legasi menjadi rujukan baca sahaja/arkib.
 3. Kemasukan berganda antara tab legasi dan eSTOR tidak dibenarkan.
 
-## Modul masih menunggu
+## Status modul (Disember 2026)
 
-- [ ] Barang Keluar.
-- [ ] Permohonan, kelulusan dan penyerahan.
-- [ ] Sunting metadata item.
-- [ ] Nyahaktif/aktif semula item.
-- [x] Permohonan akses automatik dan UI kelulusan pengguna.
-- [x] Sediakan kod relay Google Apps Script dan sambungan Worker bertandatangan.
-- [x] Deploy relay menggunakan `itumelaka@gmail.com`, tetapkan Script Property dan dua Worker secrets.
-- [ ] UI paparan audit.
-- [ ] Tetapan.
-- [ ] Laporan.
-- [ ] Rekonsiliasi akhir dan prosedur go-live.
-- [x] Google OAuth keluar daripada status `Testing` dan diterbitkan untuk pengguna External.
+- [x] Barang Keluar.
+- [x] Permohonan, kelulusan dan penyerahan (tab `REQUESTS`).
+- [x] Sunting metadata item; nyahaktif/aktif semula item.
+- [x] Permohonan akses automatik, kelulusan, tukar peranan dan gantung pengguna.
+- [x] Relay Google Apps Script untuk e-mel kelulusan.
+- [x] Paparan Log Audit (ADMIN_STOR, SUPER_ADMIN).
+- [x] Tetapan (profil, log keluar semua peranti).
+- [x] Stok Semasa, Carian dan Laporan (CSV + cetak).
+- [x] Security hardening: CORS ketat, had kadar, header keselamatan + CSP, pembatalan sesi, `npm audit` bersih, CI ujian Worker.
+- [ ] Rekonsiliasi akhir dan go-live: ikut [GO_LIVE.md](GO_LIVE.md).
 
 ## Batasan teknikal
 

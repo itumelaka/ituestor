@@ -67,7 +67,14 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `GET /api/users` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/approve` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
+| `PATCH /api/users/:userId` | Ya | Tidak | Tidak | Tidak |
 | `GET /api/items` | Ya | Ya | Ya | Ya |
+| `GET /api/audit` | Ya | Ya | Tidak | Tidak |
+| `GET /api/requests` | Semua | Semua | Semua | Sendiri |
+| `POST /api/requests` | Ya | Ya | Ya | Ya |
+| `POST /api/requests/:id/approve` / `reject` | Ya | Ya (bukan sendiri) | Tidak | Tidak |
+| `POST /api/requests/:id/issue` | Ya | Ya | Ya | Tidak |
+| `POST /api/requests/:id/cancel` | Pemohon | Pemohon | Pemohon | Pemohon |
 | `POST /api/items` | Ya | Ya | Tidak | Tidak |
 | `POST /api/transactions/in` | Ya | Ya | Ya | Tidak |
 | `GET /api/transactions` | Ya | Ya | Ya | Ya |
@@ -112,6 +119,19 @@ Bagi akaun Google baharu, endpoint menambah rekod `USERS` berstatus `MENUNGGU`, 
 - `POST /api/users/:userId/reject` menetapkan `STATUS = DITOLAK` dan merekod audit `REJECT_ACCESS`.
 - Penghantaran e-mel menggunakan relay Google Apps Script yang berjalan sebagai `itumelaka@gmail.com`. Worker menandatangani setiap permintaan menggunakan HMAC SHA-256 melalui rahsia `EMAIL_WEBHOOK_SECRET`; URL `/exec` disimpan sebagai `EMAIL_WEBHOOK_URL`. Kedua-dua nilai mesti dikonfigurasi sebagai Worker secrets dan rahsia yang sama mesti berada dalam Apps Script Property `ESTOR_EMAIL_WEBHOOK_SECRET`.
 - Permintaan e-mel hanya sah selama lima minit dan menggunakan nonce untuk mengurangkan risiko ulangan. Kejayaan direkod sebagai audit `SEND_ACCESS_APPROVED_EMAIL`; tindakan lulus yang dimainkan semula tidak menghantar e-mel kedua jika audit tersebut sudah wujud.
+
+## `PATCH /api/users/:userId`
+
+SUPER_ADMIN menukar peranan atau menggantung/mengaktifkan semula pengguna sedia ada.
+
+```json
+{ "role": "ADMIN_STOR", "status": "AKTIF", "sebab": "Naik pangkat" }
+```
+
+- `role`: `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR`, `VIEWER`. `status`: `AKTIF` atau `DIGANTUNG`. `sebab`: 3 hingga 300 aksara.
+- Hanya pengguna berstatus `AKTIF`/`DIGANTUNG` (bukan `MENUNGGU`/`DITOLAK`). Tidak boleh mengubah akaun sendiri (`409 SELF_UPDATE_NOT_ALLOWED`).
+- Tiada perubahan → `200 { changed: false }` tanpa tulis. Perubahan → audit `UPDATE_USER`.
+- Digantung + lajur `SESI_SAH_SELEPAS` wujud → semua sesi pengguna itu dibatalkan serta-merta (akses juga disekat melalui semakan `STATUS`).
 
 ## `GET /api/items`
 
@@ -269,6 +289,10 @@ Parameter pilihan:
 
 `summary.todaySah` menggunakan zon `Asia/Kuala_Lumpur` dan mengecualikan transaksi `DIBATALKAN`.
 
+### Penapis tarikh (Laporan)
+
+`GET /api/transactions?from=YYYY-MM-DD&to=YYYY-MM-DD` menapis mengikut tarikh kalendar Malaysia (inklusif). Bila `from`/`to` diberi, `limit` boleh sampai 5000 (biasa: 500). Tarikh tidak sah atau `from > to` → `400 VALIDATION_ERROR`.
+
 ## `POST /api/transactions/:transactionId/cancel`
 
 Hanya `SUPER_ADMIN` dan `ADMIN_STOR` boleh membatalkan transaksi `SAH`.
@@ -348,3 +372,27 @@ Tiada endpoint pemadaman fizikal transaksi. Kaedah atau laluan lain yang tidak d
 3. Salin Client ID ke `GOOGLE_CLIENT_ID` dalam `worker/wrangler.jsonc` dan `assets/js/app.js`.
 4. Jana secret sesi sekurang-kurangnya 32 aksara, contohnya `openssl rand -base64 48`, kemudian `npx wrangler secret put SESSION_SECRET` dalam folder `worker`.
 5. `npx wrangler deploy`, kemudian push frontend ke GitHub Pages.
+
+## Permohonan barang
+
+Menggunakan tab sedia ada `REQUESTS` (var `REQUESTS_SHEET`). Header yang diperlukan Worker:
+
+```text
+REQUEST_ID | REQUESTED_AT | REQUESTED_BY_EMAIL | REQUESTED_BY_NAME | ITEM_ID | KUANTITI | BAHAGIAN | TUJUAN | CATATAN | STATUS | APPROVED_BY_EMAIL | APPROVED_BY_NAME | APPROVED_AT | FULFILLED_BY_EMAIL | FULFILLED_BY_NAME | FULFILLED_AT | TRANSACTION_ID | UPDATED_AT
+```
+
+Lajur lain (`ASSET_APPROVAL_*`, `MANUAL_FORM_*`) dibiarkan kosong buat masa ini. Jika tab/header tiada → `503 REQUESTS_SHEET_MISSING`.
+
+Aliran status: `MENUNGGU` → `DILULUSKAN` → `DISERAHKAN`, atau `MENUNGGU` → `DITOLAK` / `DIBATALKAN`.
+
+- `POST /api/requests` (perlu `Idempotency-Key`): `{ itemId, kuantiti, bahagian, tujuan, catatan? }`. ID `REQ-…` deterministik daripada kunci.
+- `GET /api/requests[?status=&mine=1]`: VIEWER hanya nampak permohonan sendiri.
+- `approve`: `{ catatan? }`. ADMIN_STOR tidak boleh lulus permohonan sendiri. Kelulusan untuk kuantiti penuh yang dipohon.
+- `reject`: `{ catatan }` wajib (≥ 3 aksara).
+- `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan), isi `FULFILLED_*` dan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
+- `cancel`: pemohon sahaja, semasa `MENUNGGU`.
+- Catatan setiap tindakan ditambah pada `CATATAN` (contoh `Lulus: ambil di stor`). Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).
+
+## `GET /api/audit`
+
+ADMIN_STOR dan SUPER_ADMIN. Parameter: `search`, `module`, `from`, `to` (YYYY-MM-DD), `limit` (maks 500). Terbaru dahulu. `before`/`after` dipotong pada 4000 aksara. Respons turut mengandungi senarai `modules`.
