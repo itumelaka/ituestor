@@ -362,9 +362,187 @@ function exportReport() {
     items.map((row) => [row.itemId, row.name, row.kategori, row.unit, row.inQty, row.inValue.toFixed(2), row.outQty]));
 }
 
+/* ---------- Permohonan ---------- */
+
+let loadedRequests = [];
+let requestsLoadedOnce = false;
+let requestSubmitting = false;
+let requestAttemptKey = "";
+
+const REQUEST_ERRORS = {
+  REQUESTS_SHEET_MISSING: "Modul Permohonan belum diaktifkan: tab PERMOHONAN belum ada dalam Google Sheets. Hubungi pentadbir.",
+  INSUFFICIENT_STOCK: "Stok semasa tidak mencukupi untuk diserahkan.",
+  REQUEST_STATUS_CONFLICT: "Status permohonan telah berubah. Senarai dimuat semula.",
+  SELF_APPROVAL_NOT_ALLOWED: "Anda tidak boleh meluluskan permohonan sendiri.",
+  ROLE_NOT_ALLOWED: "Peranan anda tidak dibenarkan membuat tindakan ini.",
+  ITEM_INACTIVE: "Item ini tidak aktif.",
+  VALIDATION_ERROR: "Maklumat tidak lengkap atau tidak sah.",
+  RATE_LIMITED: "Terlalu banyak permintaan. Cuba lagi sebentar."
+};
+
+function canApproveRequests() {
+  return ["SUPER_ADMIN", "ADMIN_STOR"].includes(currentApplicationUser?.role);
+}
+
+function canIssueRequests() {
+  return ["SUPER_ADMIN", "ADMIN_STOR", "PEMBANTU_STOR"].includes(currentApplicationUser?.role);
+}
+
+function requestStatusClass(status) {
+  return { MENUNGGU: "stock-low", DILULUSKAN: "api-active", DISERAHKAN: "api-active", DITOLAK: "api-inactive", DIBATALKAN: "api-inactive" }[status] || "";
+}
+
+function populateRequestItems() {
+  const select = pageElement("requestItem");
+  const query = lowerText(pageElement("requestItemSearch").value.trim());
+  const selected = select.value;
+  const items = loadedItems.filter((item) => String(item.status || "").toUpperCase() === "AKTIF" &&
+    (!query || [item.itemId, item.namaItem, item.kategori].some((value) => lowerText(value).includes(query))))
+    .sort((a, b) => textCollator.compare(a.namaItem || "", b.namaItem || ""));
+  select.innerHTML = '<option value="">Pilih item</option>' + items.slice(0, 300).map((item) => {
+    const view = itemView(item);
+    return `<option value="${escapeHtml(item.itemId)}">${escapeHtml(item.itemId)} — ${escapeHtml(item.namaItem || item.namaItemAsal || "")} (baki ${formatNumber(view.stock)} ${escapeHtml(item.unit || "")})</option>`;
+  }).join("");
+  if (items.some((item) => item.itemId === selected)) select.value = selected;
+}
+
+function requestActions(request) {
+  const mine = normalizeEmailText(request.pemohonEmail) === normalizeEmailText(currentApplicationUser?.email);
+  const id = escapeHtml(request.requestId);
+  const parts = [];
+  if (request.status === "MENUNGGU" && canApproveRequests() && (!mine || currentApplicationUser?.role === "SUPER_ADMIN")) {
+    parts.push(`<input type="number" min="1" step="any" max="${escapeHtml(request.kuantiti)}" value="${escapeHtml(request.kuantiti)}" data-request-qty aria-label="Kuantiti lulus">`,
+      `<input type="text" maxlength="300" placeholder="Catatan / sebab" data-request-note aria-label="Catatan">`,
+      `<button type="button" class="approve-user" data-request-action="approve" data-request-id="${id}">Lulus</button>`,
+      `<button type="button" class="reject-user" data-request-action="reject" data-request-id="${id}">Tolak</button>`);
+  }
+  if (request.status === "MENUNGGU" && mine) {
+    parts.push(`<button type="button" class="reject-user" data-request-action="cancel" data-request-id="${id}">Batal</button>`);
+  }
+  if (request.status === "DILULUSKAN" && canIssueRequests()) {
+    parts.push(`<button type="button" class="approve-user" data-request-action="issue" data-request-id="${id}">Serah barang</button>`);
+  }
+  if (request.transactionId) parts.push(`<small>${escapeHtml(request.transactionId)}</small>`);
+  return parts.length ? `<div class="user-decision-controls request-controls">${parts.join("")}</div>` : "—";
+}
+
+function renderRequests() {
+  if (currentHash() !== "#permohonan") return;
+  populateRequestItems();
+  const filter = pageElement("requestStatusFilter").value;
+  const rows = loadedRequests.filter((request) => !filter || request.status === filter);
+  const pending = loadedRequests.filter((request) => request.status === "MENUNGGU").length;
+  pageElement("requestListTitle").textContent = canIssueRequests() ? "Semua permohonan" : "Permohonan saya";
+  pageElement("requestSummary").textContent = `${numberText(rows.length)} permohonan · ${numberText(pending)} menunggu`;
+  pageElement("requestRows").innerHTML = rows.map((request) => `<tr>
+    <td>${escapeHtml(formatTransactionDate(request.timestamp))}<small>${escapeHtml(request.requestId)}</small></td>
+    <td>${escapeHtml(request.pemohonNama || request.pemohonEmail)}<small>${escapeHtml(request.bahagian)}</small></td>
+    <td><b>${escapeHtml(request.itemName)}</b><small>${escapeHtml(request.itemId)} · ${escapeHtml(request.tujuan)}</small></td>
+    <td class="num">${numberText(request.kuantiti)}${request.kuantitiLulus && request.kuantitiLulus !== request.kuantiti ? `<small>lulus ${numberText(request.kuantitiLulus)}</small>` : ""} ${escapeHtml(request.unit)}</td>
+    <td><b class="status-badge ${requestStatusClass(request.status)}">${escapeHtml(request.status)}</b>${request.catatanProses ? `<small>${escapeHtml(request.catatanProses)}</small>` : ""}</td>
+    <td>${requestActions(request)}</td></tr>`).join("") ||
+    '<tr><td colspan="6" class="empty-state">Tiada permohonan.</td></tr>';
+}
+
+async function loadRequests() {
+  setPageState("request", "loading", "Memuatkan permohonan…");
+  try {
+    const { response, data } = await apiRequest("/api/requests");
+    if (!response.ok || data.success !== true) {
+      setPageState("request", "error", REQUEST_ERRORS[data.error] || "Permohonan tidak dapat dimuatkan.");
+      return;
+    }
+    loadedRequests = data.requests;
+    requestsLoadedOnce = true;
+    renderRequests();
+    setPageState("request", "ready", "");
+  } catch {
+    setPageState("request", "error", "Permohonan tidak dapat dimuatkan. Cuba lagi.");
+  }
+}
+
+async function submitRequest(event) {
+  event.preventDefault();
+  if (requestSubmitting) return;
+  const payload = {
+    itemId: pageElement("requestItem").value,
+    kuantiti: Number(pageElement("requestQuantity").value),
+    bahagian: pageElement("requestUnit").value.trim(),
+    tujuan: pageElement("requestPurpose").value.trim()
+  };
+  if (!payload.itemId || !(payload.kuantiti > 0) || !payload.bahagian || !payload.tujuan) {
+    setPageState("request", "error", "Lengkapkan item, kuantiti, bahagian dan tujuan.");
+    return;
+  }
+  requestSubmitting = true;
+  requestAttemptKey ||= crypto.randomUUID();
+  pageElement("requestSubmit").disabled = true;
+  setPageState("request", "loading", "Menghantar permohonan…");
+  try {
+    const { response, data } = await apiRequest("/api/requests", {
+      method: "POST", headers: { "Idempotency-Key": requestAttemptKey }, body: JSON.stringify(payload)
+    });
+    if (!response.ok || data.success !== true) {
+      setPageState("request", "error", REQUEST_ERRORS[data.error] || "Permohonan tidak dapat dihantar.");
+      return;
+    }
+    requestAttemptKey = "";
+    pageElement("requestForm").reset();
+    setPageState("request", "success", "Permohonan dihantar. Pentadbir stor akan menyemak.");
+    await loadRequests();
+    setPageState("request", "success", "Permohonan dihantar. Pentadbir stor akan menyemak.");
+  } catch {
+    setPageState("request", "error", "Permohonan tidak dapat dihantar. Cuba lagi.");
+  } finally {
+    requestSubmitting = false;
+    pageElement("requestSubmit").disabled = false;
+  }
+}
+
+async function handleRequestAction(event) {
+  const button = event.target.closest("[data-request-action]");
+  if (!button || requestSubmitting) return;
+  const action = button.dataset.requestAction;
+  const row = button.closest("tr");
+  const body = { catatan: row.querySelector("[data-request-note]")?.value.trim() || "" };
+  if (action === "approve") body.kuantitiLulus = Number(row.querySelector("[data-request-qty]")?.value || 0) || undefined;
+  if (action === "reject" && body.catatan.length < 3) {
+    setPageState("request", "error", "Isi sebab penolakan dalam ruangan catatan.");
+    row.querySelector("[data-request-note]")?.focus();
+    return;
+  }
+  requestSubmitting = true;
+  document.querySelectorAll("[data-request-action]").forEach((control) => { control.disabled = true; });
+  const labels = { approve: "Meluluskan…", reject: "Menolak…", issue: "Merekod penyerahan barang…", cancel: "Membatalkan…" };
+  setPageState("request", "loading", labels[action] || "Memproses…");
+  try {
+    const { response, data } = await apiRequest(`/api/requests/${encodeURIComponent(button.dataset.requestId)}/${action}`, {
+      method: "POST", body: JSON.stringify(body)
+    });
+    const ok = response.ok && data.success === true;
+    await loadRequests();
+    if (ok && action === "issue") {
+      transactionsLoaded = false;
+      inventoryLoaded = false;
+      ensureLoaded(true);
+    }
+    const done = { approve: "Permohonan diluluskan.", reject: "Permohonan ditolak.", issue: "Barang diserahkan dan Barang Keluar direkod.", cancel: "Permohonan dibatalkan." };
+    setPageState("request", ok ? "success" : "error", ok ? done[action] : (REQUEST_ERRORS[data.error] || "Tindakan tidak dapat disimpan."));
+  } catch {
+    setPageState("request", "error", "Tindakan tidak dapat disimpan. Cuba lagi.");
+  } finally {
+    requestSubmitting = false;
+    document.querySelectorAll("[data-request-action]").forEach((control) => { control.disabled = false; });
+  }
+}
+
 /* ---------- Pendaftaran & acara ---------- */
 
 registerExtraView("#stok-semasa", { title: "Stok Semasa", onShow: renderStock });
+registerExtraView("#permohonan", {
+  title: "Permohonan",
+  onShow: () => { ensureLoaded(); renderRequests(); loadRequests(); }
+});
 registerExtraView("#carian", { title: "Carian", onShow: renderSearch });
 registerExtraView("#laporan", {
   title: "Laporan",
@@ -374,6 +552,11 @@ registerExtraView("#laporan", {
 ["stockSearch", "stockCategory", "stockStatus", "stockIncludeInactive"].forEach((id) =>
   pageElement(id).addEventListener("input", renderStock));
 pageElement("stockExport").addEventListener("click", exportStock);
+pageElement("requestForm").addEventListener("submit", submitRequest);
+pageElement("requestItemSearch").addEventListener("input", populateRequestItems);
+pageElement("requestStatusFilter").addEventListener("input", renderRequests);
+pageElement("requestRows").addEventListener("click", handleRequestAction);
+pageElement("requestForm").addEventListener("input", (event) => { if (event.target.id !== "requestItemSearch") requestAttemptKey = ""; });
 ["globalSearch", "globalSearchScope"].forEach((id) => pageElement(id).addEventListener("input", renderSearch));
 pageElement("reportForm").addEventListener("submit", (event) => { event.preventDefault(); loadReport(); });
 pageElement("reportCategory").addEventListener("input", renderReport);
@@ -397,6 +580,7 @@ document.addEventListener("estor:data", () => {
   if (hash === "#stok-semasa") renderStock();
   if (hash === "#carian") renderSearch();
   if (hash === "#laporan") renderReport();
+  if (hash === "#permohonan") renderRequests();
 });
 
 // Carian di bar atas: Enter membawa ke halaman Carian.

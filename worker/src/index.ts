@@ -5,6 +5,7 @@ interface Env {
 	USERS_SHEET: string;
 	TRANSACTIONS_SHEET: string;
 	AUDIT_LOG_SHEET: string;
+	REQUESTS_SHEET?: string;
 	GOOGLE_CLIENT_ID: string;
 	SESSION_SECRET: string;
 	APP_URL?: string;
@@ -847,7 +848,7 @@ function idempotencyKey(request: Request): string {
 	return key.toLowerCase();
 }
 
-async function stableId(prefix: "TXN" | "AUD" | "USR", key: string): Promise<string> {
+async function stableId(prefix: "TXN" | "AUD" | "USR" | "REQ", key: string): Promise<string> {
 	// ID deterministik menjadikan helaian pengeluaran sebagai stor idempotensi
 	// kekal tanpa bergantung pada memori Worker.
 	const digest = await crypto.subtle.digest(
@@ -2240,6 +2241,266 @@ async function updateUserRoute(request: Request, env: Env, userIdInput: string):
 	return Response.json({ success: true, changed: true, user: publicAccessUser(record) });
 }
 
+/* ---------- Permohonan barang ---------- */
+
+const REQUEST_HEADERS = [
+	"REQUEST_ID", "TIMESTAMP", "PEMOHON_EMAIL", "PEMOHON_NAMA", "BAHAGIAN", "TUJUAN",
+	"ITEM_ID", "KUANTITI", "STATUS", "KUANTITI_LULUS", "DIPROSES_OLEH", "DIPROSES_PADA",
+	"CATATAN_PROSES", "TRANSACTION_ID", "UPDATED_AT",
+];
+const REQUEST_APPROVER_ROLES = new Set(["SUPER_ADMIN", "ADMIN_STOR"]);
+const REQUEST_ISSUER_ROLES = new Set(["SUPER_ADMIN", "ADMIN_STOR", "PEMBANTU_STOR"]);
+const REQUEST_ACTIONS = new Set(["approve", "reject", "issue", "cancel"]);
+
+function requestsSheet(env: Env): string {
+	return env.REQUESTS_SHEET || "PERMOHONAN";
+}
+
+async function getRequestsData(env: Env, googleAccessToken: string): Promise<SheetsValuesResponse> {
+	let data: SheetsValuesResponse;
+	try {
+		data = await getSheetValues(env, requestsSheet(env), googleAccessToken);
+	} catch {
+		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab PERMOHONAN belum disediakan dalam Google Sheets.");
+	}
+	const headers = sheetHeaders(data);
+	if (REQUEST_HEADERS.some((header) => !headers.includes(header))) {
+		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab PERMOHONAN belum disediakan dalam Google Sheets.");
+	}
+	return data;
+}
+
+function publicRequest(record: Record<string, string>, item?: Record<string, string>) {
+	return {
+		requestId: record.REQUEST_ID ?? "",
+		timestamp: record.TIMESTAMP ?? "",
+		pemohonEmail: normalizeEmail(record.PEMOHON_EMAIL),
+		pemohonNama: record.PEMOHON_NAMA ?? "",
+		bahagian: record.BAHAGIAN ?? "",
+		tujuan: record.TUJUAN ?? "",
+		itemId: record.ITEM_ID ?? "",
+		itemName: item?.NAMA_ITEM || item?.NAMA_ITEM_ASAL || "Item tidak tersedia",
+		unit: item?.UNIT || "",
+		kuantiti: safeTransactionNumber(record.KUANTITI),
+		kuantitiLulus: safeTransactionNumber(record.KUANTITI_LULUS),
+		status: String(record.STATUS ?? "").trim().toUpperCase(),
+		diprosesOleh: record.DIPROSES_OLEH ?? "",
+		diprosesPada: record.DIPROSES_PADA ?? "",
+		catatanProses: record.CATATAN_PROSES ?? "",
+		transactionId: record.TRANSACTION_ID ?? "",
+		updatedAt: record.UPDATED_AT ?? "",
+	};
+}
+
+function validateNewRequest(value: unknown) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Maklumat permohonan tidak sah.");
+	}
+	const body = value as Record<string, unknown>;
+	return {
+		itemId: requiredText(body.itemId, "Item", 80),
+		kuantiti: requiredNumber(body.kuantiti, "Kuantiti", false, 1_000_000),
+		bahagian: requiredText(body.bahagian, "Bahagian", 120),
+		tujuan: requiredText(body.tujuan, "Tujuan", 300),
+	};
+}
+
+async function requestAudit(
+	env: Env,
+	authorization: { user: AuthorizedUser; googleAccessToken: string },
+	auditId: string,
+	action: string,
+	requestId: string,
+	before: Record<string, string> | null,
+	after: Record<string, string | number>,
+	note: string,
+): Promise<void> {
+	const auditData = await getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken);
+	if (rowsToRecords(auditData).some((record) => record.AUDIT_ID === auditId)) return;
+	await appendSheetRecord(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken,
+		requireSheetHeaders(auditData, ["AUDIT_ID", "ACTION", "MODULE", "RECORD_ID"]), {
+			AUDIT_ID: auditId,
+			TIMESTAMP: malaysiaTimestamp(),
+			USER_EMAIL: authorization.user.email,
+			USER_NAME: authorization.user.nama,
+			ACTION: action,
+			MODULE: "REQUEST",
+			RECORD_ID: requestId,
+			BEFORE_JSON: before ? JSON.stringify(before) : "",
+			AFTER_JSON: JSON.stringify(after),
+			CATATAN: note,
+		});
+}
+
+async function requestListRoute(request: Request, env: Env, url: URL): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	const [requestsData, itemsData] = await Promise.all([
+		getRequestsData(env, authorization.googleAccessToken),
+		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
+	]);
+	const itemMap = new Map(rowsToRecords(itemsData).map((item) => [item.ITEM_ID, item]));
+	const seeAll = REQUEST_ISSUER_ROLES.has(authorization.user.role) && url.searchParams.get("mine") !== "1";
+	const status = String(url.searchParams.get("status") ?? "").trim().toUpperCase();
+	const requests = rowsToRecords(requestsData)
+		.filter((record) => seeAll || normalizeEmail(record.PEMOHON_EMAIL) === authorization.user.email)
+		.map((record) => publicRequest(record, itemMap.get(record.ITEM_ID)))
+		.filter((item) => !status || item.status === status)
+		.sort((left, right) => transactionDateValue(right.timestamp) - transactionDateValue(left.timestamp));
+	return Response.json({
+		success: true,
+		scope: seeAll ? "all" : "mine",
+		count: requests.length,
+		pending: requests.filter((item) => item.status === "MENUNGGU").length,
+		requests: requests.slice(0, 500),
+	});
+}
+
+async function createRequestRoute(request: Request, env: Env): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	const key = idempotencyKey(request);
+	const payload = validateNewRequest(await readJsonBody(request));
+	const [requestsData, itemsData] = await Promise.all([
+		getRequestsData(env, authorization.googleAccessToken),
+		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
+	]);
+	const requestId = await stableId("REQ", key);
+	const existing = rowsToRecords(requestsData).find((record) => record.REQUEST_ID === requestId);
+	const item = rowsToRecords(itemsData).find((candidate) => String(candidate.ITEM_ID ?? "").trim() === payload.itemId);
+	if (existing) {
+		if (normalizeEmail(existing.PEMOHON_EMAIL) !== authorization.user.email || existing.ITEM_ID !== payload.itemId ||
+			sheetNumber(existing.KUANTITI) !== payload.kuantiti) {
+			throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci idempotensi telah digunakan untuk permintaan lain.");
+		}
+		return Response.json({ success: true, replayed: true, request: publicRequest(existing, item) });
+	}
+	if (!item) throw new ApiError(404, "ITEM_NOT_FOUND", "Item tidak ditemui.");
+	if (String(item.STATUS ?? "").trim().toUpperCase() !== "AKTIF") {
+		throw new ApiError(409, "ITEM_INACTIVE", "Item tidak aktif.");
+	}
+	const timestamp = malaysiaTimestamp();
+	const record: Record<string, string | number> = {
+		REQUEST_ID: requestId,
+		TIMESTAMP: timestamp,
+		PEMOHON_EMAIL: authorization.user.email,
+		PEMOHON_NAMA: authorization.user.nama || authorization.user.email,
+		BAHAGIAN: payload.bahagian,
+		TUJUAN: payload.tujuan,
+		ITEM_ID: payload.itemId,
+		KUANTITI: payload.kuantiti,
+		STATUS: "MENUNGGU",
+		KUANTITI_LULUS: "",
+		DIPROSES_OLEH: "",
+		DIPROSES_PADA: "",
+		CATATAN_PROSES: "",
+		TRANSACTION_ID: "",
+		UPDATED_AT: timestamp,
+	};
+	await appendSheetRecord(env, requestsSheet(env), authorization.googleAccessToken, sheetHeaders(requestsData), record);
+	await requestAudit(env, authorization, await stableId("AUD", `request-create:${key}`), "CREATE", requestId, null, record,
+		`Permohonan ${payload.kuantiti} ${item.UNIT || ""} ${item.NAMA_ITEM || payload.itemId}`.trim());
+	const stringRecord = Object.fromEntries(Object.entries(record).map(([k, v]) => [k, String(v)]));
+	return Response.json({ success: true, replayed: false, request: publicRequest(stringRecord, item) }, { status: 201 });
+}
+
+function normalizedRequestId(value: string): string {
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(value);
+	} catch {
+		throw new ApiError(404, "REQUEST_NOT_FOUND", "Permohonan tidak ditemui.");
+	}
+	const id = decoded.trim().toUpperCase();
+	if (!/^REQ-[A-F0-9]{24}$/.test(id)) throw new ApiError(404, "REQUEST_NOT_FOUND", "Permohonan tidak ditemui.");
+	return id;
+}
+
+async function requestActionRoute(request: Request, env: Env, idInput: string, action: string): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	const requestId = normalizedRequestId(idInput);
+	const role = authorization.user.role;
+	if ((action === "approve" || action === "reject") && !REQUEST_APPROVER_ROLES.has(role)) {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya ADMIN_STOR atau SUPER_ADMIN boleh meluluskan permohonan.");
+	}
+	if (action === "issue" && !REQUEST_ISSUER_ROLES.has(role)) {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Peranan ini tidak dibenarkan menyerahkan barang.");
+	}
+	const body = await readJsonBody(request);
+	const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+	const catatan = requiredText(input.catatan ?? "", "Catatan", 300, true);
+	if (action === "reject" && catatan.length < 3) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Nyatakan sebab penolakan.");
+	}
+
+	const requestsData = await getRequestsData(env, authorization.googleAccessToken);
+	const headers = sheetHeaders(requestsData);
+	const records = rowsToRecords(requestsData);
+	const index = records.findIndex((record) => String(record.REQUEST_ID ?? "").trim().toUpperCase() === requestId);
+	if (index < 0) throw new ApiError(404, "REQUEST_NOT_FOUND", "Permohonan tidak ditemui.");
+	const record = records[index];
+	const before = { ...record };
+	const current = String(record.STATUS ?? "").trim().toUpperCase();
+	const requested = sheetNumber(record.KUANTITI) ?? 0;
+	const isOwner = normalizeEmail(record.PEMOHON_EMAIL) === authorization.user.email;
+
+	const transitions: Record<string, { from: string; to: string }> = {
+		approve: { from: "MENUNGGU", to: "DILULUSKAN" },
+		reject: { from: "MENUNGGU", to: "DITOLAK" },
+		issue: { from: "DILULUSKAN", to: "DISERAHKAN" },
+		cancel: { from: "MENUNGGU", to: "DIBATALKAN" },
+	};
+	const transition = transitions[action];
+	if (action === "cancel" && !isOwner && !REQUEST_APPROVER_ROLES.has(role)) {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya pemohon boleh membatalkan permohonan ini.");
+	}
+	if ((action === "approve" || action === "reject") && isOwner && role !== "SUPER_ADMIN") {
+		throw new ApiError(403, "SELF_APPROVAL_NOT_ALLOWED", "Anda tidak boleh meluluskan permohonan sendiri.");
+	}
+	if (current === transition.to) {
+		return Response.json({ success: true, replayed: true, request: publicRequest(record) });
+	}
+	if (current !== transition.from) {
+		throw new ApiError(409, "REQUEST_STATUS_CONFLICT", "Status permohonan telah berubah.", { status: current });
+	}
+
+	const now = malaysiaTimestamp();
+	const rowNumber = index + 2;
+	const updates: Record<string, string> = { STATUS: transition.to, UPDATED_AT: now };
+	if (action === "approve") {
+		const approved = input.kuantitiLulus === undefined || input.kuantitiLulus === ""
+			? requested
+			: requiredNumber(input.kuantitiLulus, "Kuantiti lulus", false, 1_000_000);
+		if (approved > requested) {
+			throw new ApiError(400, "VALIDATION_ERROR", "Kuantiti lulus tidak boleh melebihi kuantiti dipohon.");
+		}
+		updates.KUANTITI_LULUS = String(approved);
+	}
+	if (action !== "issue") {
+		updates.DIPROSES_OLEH = authorization.user.email;
+		updates.DIPROSES_PADA = now;
+		if (catatan) updates.CATATAN_PROSES = catatan;
+	}
+	if (action === "issue") {
+		const quantity = sheetNumber(record.KUANTITI_LULUS) ?? requested;
+		const { result } = await recordOutgoingTransaction(env, authorization, {
+			itemId: String(record.ITEM_ID ?? "").trim(),
+			kuantiti: quantity,
+			pihakTerlibat: record.PEMOHON_NAMA || record.PEMOHON_EMAIL || "Pemohon",
+			bahagian: record.BAHAGIAN || "-",
+			tujuan: record.TUJUAN || "Permohonan",
+			catatan: [`Permohonan ${requestId}`, catatan].filter(Boolean).join(" · "),
+		}, `request-issue:${requestId}`, `Penyerahan permohonan ${requestId}`);
+		updates.TRANSACTION_ID = result.transactionId;
+	}
+
+	await updateSheetCells(env, requestsSheet(env), authorization.googleAccessToken,
+		Object.entries(updates).map(([column, value]) => ({ columnIndex: headers.indexOf(column), rowNumber, value })));
+	Object.assign(record, updates);
+	await requestAudit(env, authorization, await stableId("AUD", `request-${action}:${requestId}`),
+		action.toUpperCase(), requestId, before, record,
+		catatan || `Permohonan ${transition.to.toLowerCase()}`);
+	return Response.json({ success: true, replayed: false, request: publicRequest(record) });
+}
+
 async function userListRoute(request: Request, env: Env): Promise<Response> {
 	const authorization = await authorizeRequest(request, env);
 	if (authorization.user.role !== "SUPER_ADMIN") {
@@ -2796,6 +3057,21 @@ async function outgoingTransactionRoute(
 
 	const key = idempotencyKey(request);
 	const payload = validateOutgoingTransaction(await readJsonBody(request));
+	const { result, replayed } = await recordOutgoingTransaction(env, authorization, payload, key);
+	return Response.json(
+		{ success: true, replayed, transaction: result },
+		{ status: replayed ? 200 : 201 },
+	);
+}
+
+/** Teras Barang Keluar (idempotens melalui kunci). Digunakan juga oleh penyerahan permohonan. */
+async function recordOutgoingTransaction(
+	env: Env,
+	authorization: { user: AuthorizedUser; googleAccessToken: string },
+	payload: OutgoingTransactionPayload,
+	key: string,
+	auditNote?: string,
+): Promise<{ result: TransactionResult; replayed: boolean }> {
 	const [itemsData, transactionsData, auditData] = await Promise.all([
 		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
 		getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken),
@@ -2889,7 +3165,7 @@ async function outgoingTransactionRoute(
 		RECORD_ID: transactionId,
 		BEFORE_JSON: "",
 		AFTER_JSON: JSON.stringify(transactionRecord(result)),
-		CATATAN: `Rekod Barang Keluar ${transactionId}`,
+		CATATAN: auditNote ?? `Rekod Barang Keluar ${transactionId}`,
 	};
 
 	if (!existingTransaction) {
@@ -2911,10 +3187,17 @@ async function outgoingTransactionRoute(
 		);
 	}
 
-	return Response.json(
-		{ success: true, replayed: Boolean(existingTransaction), transaction: result },
-		{ status: existingTransaction ? 200 : 201 },
-	);
+	return { result, replayed: Boolean(existingTransaction) };
+}
+
+/** Ralat selamat: ApiError <500 dipulangkan; ralat lain disembunyikan sebagai 500. */
+function safeRouteError(error: unknown, fallback: string, path: string): ApiError {
+	const apiError = error instanceof ApiError ? error : new ApiError(500, "INTERNAL_ERROR", fallback);
+	const safe = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR", "REQUESTS_SHEET_MISSING"].includes(apiError.code)
+		? new ApiError(500, "WRITE_FAILED", fallback)
+		: apiError;
+	if (safe.status >= 500) console.error(JSON.stringify({ message: "route failed", code: safe.code, path, status: safe.status }));
+	return safe;
 }
 
 async function handleRequest(request: Request, env: Env): Promise<Response> {
@@ -3088,6 +3371,26 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 				: apiError;
 			if (safeError.status >= 500) console.error(JSON.stringify({ message: "user update route failed", code: safeError.code, path: url.pathname, status: safeError.status }));
 			return addCorsHeaders(errorResponse(safeError), origin);
+		}
+	}
+
+	if (url.pathname === "/api/requests" && (request.method === "GET" || request.method === "POST")) {
+		try {
+			return addCorsHeaders(
+				request.method === "GET" ? await requestListRoute(request, env, url) : await createRequestRoute(request, env),
+				origin,
+			);
+		} catch (error) {
+			return addCorsHeaders(errorResponse(safeRouteError(error, "Permohonan tidak dapat diproses.", url.pathname)), origin);
+		}
+	}
+
+	const requestActionMatch = url.pathname.match(/^\/api\/requests\/([^/]+)\/([a-z]+)$/);
+	if (request.method === "POST" && requestActionMatch && REQUEST_ACTIONS.has(requestActionMatch[2])) {
+		try {
+			return addCorsHeaders(await requestActionRoute(request, env, requestActionMatch[1], requestActionMatch[2]), origin);
+		} catch (error) {
+			return addCorsHeaders(errorResponse(safeRouteError(error, "Permohonan tidak dapat diproses.", url.pathname)), origin);
 		}
 	}
 
