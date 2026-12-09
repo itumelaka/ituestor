@@ -284,11 +284,19 @@ main { max-width: 1680px; margin: 0 auto; padding: 14px 18px 16px; }
   background: #efe0cb; border: 1px solid #e9d7c3;
   border-radius: 20px; box-shadow: var(--shadow);
 }
-.hero img {
-  display: block; width: auto; max-width: 100%; height: auto;
-  max-height: calc(100vh - var(--header) - 28px);
-  object-fit: contain; object-position: center;
+.hero-frame {
+  position: relative; aspect-ratio: 3 / 2;
+  width: min(100%, calc((100vh - var(--header) - 28px) * 1.5));
 }
+.hero-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.hero-action {
+  position: absolute; left: var(--x); width: var(--w); top: 81.5%; height: 15.2%;
+  border-radius: 14px; color: transparent; font-size: 0; overflow: hidden;
+  transition: background-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.hero-action:hover { background: rgba(255,255,255,.22); box-shadow: 0 0 0 2px rgba(39,119,199,.45); transform: translateY(-2px); }
+.hero-action:active { transform: translateY(0); }
+.hero-action:focus-visible { outline-offset: 2px; }
 
 .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 13px; }
 .stat {
