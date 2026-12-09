@@ -118,7 +118,7 @@ Selepas pembatalan, stok Bateri D kembali kepada 0, nilai kembali kepada RM0.00,
 ## Status modul (Disember 2026)
 
 - [x] Barang Keluar.
-- [x] Permohonan, kelulusan dan penyerahan (tab `PERMOHONAN`).
+- [x] Permohonan, kelulusan dan penyerahan (tab `REQUESTS`).
 - [x] Sunting metadata item; nyahaktif/aktif semula item.
 - [x] Permohonan akses automatik, kelulusan, tukar peranan dan gantung pengguna.
 - [x] Relay Google Apps Script untuk e-mel kelulusan.

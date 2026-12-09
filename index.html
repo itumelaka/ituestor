@@ -128,7 +128,7 @@
           <article class="stat green"><div><span>NILAI STOK SEMASA</span><strong id="knownStockValue">—</strong><small>Berdasarkan stok semasa terhitung</small></div><i>💵</i></article>
           <article class="stat yellow"><div><span>STOK RENDAH</span><strong id="lowStockCount">—</strong><small>Item</small></div><i>⚠️</i></article>
           <article class="stat red"><div><span>STOK HABIS</span><strong id="outOfStockCount">—</strong><small>Item</small></div><i>❌</i></article>
-          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong class="inactive-value">Belum aktif</strong><small>Modul permohonan</small></div><i>📋</i></article>
+          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong id="requestPendingCount">—</strong><small>Menunggu kelulusan</small></div><i>📋</i></article>
           <article class="stat sky"><div><span>TRANSAKSI HARI INI</span><strong id="todayTransactionCount">—</strong><small>Transaksi SAH</small></div><i>↕️</i></article>
         </section>
 
@@ -171,10 +171,10 @@
           <div class="quick-row">
             <button class="quick quick-blue" id="quickBarangMasuk" type="button"><i>📥</i><span>BARANG<br>MASUK</span></button>
             <button class="quick quick-green" id="quickBarangKeluar" type="button"><i>📤</i><span>BARANG<br>KELUAR</span></button>
-            <button class="quick quick-yellow" type="button"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
-            <button class="quick quick-purple" type="button"><i>📊</i><span>LAPORAN</span></button>
-            <button class="quick quick-sky" type="button"><i>🔍</i><span>CARI ITEM</span></button>
-            <button class="quick quick-mint" type="button"><i>▦</i><span>IMBAS QR ITEM</span></button>
+            <button class="quick quick-yellow" type="button" data-go="#permohonan"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
+            <button class="quick quick-purple" type="button" data-go="#laporan"><i>📊</i><span>LAPORAN</span></button>
+            <button class="quick quick-sky" type="button" data-go="#carian"><i>🔍</i><span>CARI ITEM</span></button>
+            <button class="quick quick-mint" type="button" data-go="#carian" title="Imbas QR belum tersedia: guna Carian"><i>▦</i><span>IMBAS QR ITEM</span></button>
           </div>
         </section>
       </main>
@@ -563,6 +563,7 @@
             <label>Kuantiti<input type="number" id="requestQuantity" min="1" step="any" required></label>
             <label>Bahagian / unit<input type="text" id="requestUnit" maxlength="120" required placeholder="Contoh: Unit Ternakan"></label>
             <label>Tujuan<input type="text" id="requestPurpose" maxlength="300" required placeholder="Contoh: Kegunaan kursus"></label>
+            <label>Catatan (pilihan)<input type="text" id="requestNote" maxlength="300" placeholder="Contoh: Perlu sebelum Isnin"></label>
             <div class="estor-actions"><button type="submit" class="estor-button primary" id="requestSubmit">Hantar permohonan</button></div>
           </form>
         </section>

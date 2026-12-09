@@ -134,9 +134,11 @@ async function createTestPrivateKey(): Promise<string> {
 }
 
 const REQUEST_HEADERS = [
-	"REQUEST_ID", "TIMESTAMP", "PEMOHON_EMAIL", "PEMOHON_NAMA", "BAHAGIAN", "TUJUAN",
-	"ITEM_ID", "KUANTITI", "STATUS", "KUANTITI_LULUS", "DIPROSES_OLEH", "DIPROSES_PADA",
-	"CATATAN_PROSES", "TRANSACTION_ID", "UPDATED_AT",
+	"REQUEST_ID", "REQUESTED_AT", "REQUESTED_BY_EMAIL", "REQUESTED_BY_NAME", "ITEM_ID", "KUANTITI",
+	"BAHAGIAN", "TUJUAN", "CATATAN", "STATUS", "APPROVED_BY_EMAIL", "APPROVED_BY_NAME", "APPROVED_AT",
+	"FULFILLED_BY_EMAIL", "FULFILLED_BY_NAME", "FULFILLED_AT", "TRANSACTION_ID", "UPDATED_AT",
+	"ASSET_APPROVAL_STATUS", "ASSET_APPROVED_BY_NAME", "ASSET_APPROVED_BY_EMAIL", "ASSET_APPROVED_AT",
+	"MANUAL_FORM_NO", "MANUAL_FORM_URL",
 ];
 
 function createTestEnv() {
@@ -330,14 +332,14 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				};
 				expect(body.valueInputOption).toBe("RAW");
 				for (const update of body.data) {
-					const match = update.range.match(/^(MASTER_ITEM|USERS|PERMOHONAN)!([A-Z]+)(\d+)$/);
+					const match = update.range.match(/^(MASTER_ITEM|USERS|REQUESTS)!([A-Z]+)(\d+)$/);
 					if (!match) throw new Error(`Julat kemas kini tidak sah: ${update.range}`);
 					const columnIndex = [...match[2]].reduce(
 						(value, character) => value * 26 + character.charCodeAt(0) - 64,
 						0,
 					) - 1;
 					const rowIndex = Number(match[3]) - 2;
-					const targetRows = match[1] === "USERS" ? users : match[1] === "PERMOHONAN" ? (requests ?? []) : rows;
+					const targetRows = match[1] === "USERS" ? users : match[1] === "REQUESTS" ? (requests ?? []) : rows;
 					if (!targetRows[rowIndex]) throw new Error("Baris tidak wujud.");
 					targetRows[rowIndex][columnIndex] = String(update.values[0]?.[0] ?? "");
 				}
@@ -375,7 +377,7 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				return Response.json({ updatedRows: 1, updatedCells: 1 });
 			}
 
-			if (decodedUrl.includes("/values/PERMOHONAN!A:Z")) {
+			if (decodedUrl.includes("/values/REQUESTS!A:Z")) {
 				if (!requests) return Response.json({ error: "Unable to parse range" }, { status: 400 });
 				if (decodedUrl.includes(":append")) {
 					const body = JSON.parse(String(init?.body)) as { values: string[][] };
@@ -383,7 +385,7 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 					return Response.json({ updates: { updatedRows: 1 } });
 				}
 				return Response.json({
-					range: `PERMOHONAN!A1:O${requests.length + 1}`,
+					range: `REQUESTS!A1:X${requests.length + 1}`,
 					majorDimension: "ROWS",
 					values: [REQUEST_HEADERS, ...requests],
 				});
@@ -2920,7 +2922,7 @@ describe("ITU eSTOR Worker", () => {
 			expect(noKey.status).toBe(400);
 		});
 
-		it("reports a missing PERMOHONAN tab clearly", async () => {
+		it("reports a missing REQUESTS tab clearly", async () => {
 			mockAuthenticatedFetch({ requestRows: null });
 			const response = await dispatch("/api/requests", "GET", bearerHeaders());
 			expect(response.status).toBe(503);
@@ -2952,10 +2954,11 @@ describe("ITU eSTOR Worker", () => {
 			const issueEarly = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
 			expect(issueEarly.status).toBe(409);
 
-			const approved = await dispatch(`/api/requests/${id}/approve`, "POST", json(), JSON.stringify({ kuantitiLulus: 4, catatan: "Baki terhad" }));
+			const approved = await dispatch(`/api/requests/${id}/approve`, "POST", json(), JSON.stringify({ catatan: "Ambil di stor" }));
 			expect(approved.status).toBe(200);
 			expect(col(requests[0], "STATUS")).toBe("DILULUSKAN");
-			expect(col(requests[0], "KUANTITI_LULUS")).toBe("4");
+			expect(col(requests[0], "APPROVED_BY_EMAIL")).toBe(TEST_USER_EMAIL);
+			expect(col(requests[0], "CATATAN")).toBe("Lulus: Ambil di stor");
 
 			const issued = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
 			const issuedBody = await issued.json<{ request: { status: string; transactionId: string } }>();
@@ -2963,7 +2966,9 @@ describe("ITU eSTOR Worker", () => {
 			expect(issuedBody.request.status).toBe("DISERAHKAN");
 			expect(transactions).toHaveLength(1);
 			expect(transactions[0][TRANSACTION_HEADERS.indexOf("JENIS")]).toBe("KELUAR");
-			expect(transactions[0][TRANSACTION_HEADERS.indexOf("KUANTITI")]).toBe(4);
+			expect(transactions[0][TRANSACTION_HEADERS.indexOf("KUANTITI")]).toBe(5);
+			expect(col(requests[0], "FULFILLED_BY_EMAIL")).toBe(TEST_USER_EMAIL);
+			expect(col(requests[0], "TRANSACTION_ID")).toBe(issuedBody.request.transactionId);
 			expect(transactions[0][TRANSACTION_HEADERS.indexOf("TRANSACTION_ID")]).toBe(issuedBody.request.transactionId);
 
 			const again = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");

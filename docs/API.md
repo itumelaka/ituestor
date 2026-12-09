@@ -375,23 +375,23 @@ Tiada endpoint pemadaman fizikal transaksi. Kaedah atau laluan lain yang tidak d
 
 ## Permohonan barang
 
-Tab Google Sheets `PERMOHONAN` (nama boleh ditukar melalui var `REQUESTS_SHEET`) dengan header baris 1:
+Menggunakan tab sedia ada `REQUESTS` (var `REQUESTS_SHEET`). Header yang diperlukan Worker:
 
 ```text
-REQUEST_ID | TIMESTAMP | PEMOHON_EMAIL | PEMOHON_NAMA | BAHAGIAN | TUJUAN | ITEM_ID | KUANTITI | STATUS | KUANTITI_LULUS | DIPROSES_OLEH | DIPROSES_PADA | CATATAN_PROSES | TRANSACTION_ID | UPDATED_AT
+REQUEST_ID | REQUESTED_AT | REQUESTED_BY_EMAIL | REQUESTED_BY_NAME | ITEM_ID | KUANTITI | BAHAGIAN | TUJUAN | CATATAN | STATUS | APPROVED_BY_EMAIL | APPROVED_BY_NAME | APPROVED_AT | FULFILLED_BY_EMAIL | FULFILLED_BY_NAME | FULFILLED_AT | TRANSACTION_ID | UPDATED_AT
 ```
 
-Jika tab/header tiada → `503 REQUESTS_SHEET_MISSING`.
+Lajur lain (`ASSET_APPROVAL_*`, `MANUAL_FORM_*`) dibiarkan kosong buat masa ini. Jika tab/header tiada → `503 REQUESTS_SHEET_MISSING`.
 
 Aliran status: `MENUNGGU` → `DILULUSKAN` → `DISERAHKAN`, atau `MENUNGGU` → `DITOLAK` / `DIBATALKAN`.
 
-- `POST /api/requests` (perlu `Idempotency-Key`): `{ itemId, kuantiti, bahagian, tujuan }`. ID `REQ-…` deterministik daripada kunci.
+- `POST /api/requests` (perlu `Idempotency-Key`): `{ itemId, kuantiti, bahagian, tujuan, catatan? }`. ID `REQ-…` deterministik daripada kunci.
 - `GET /api/requests[?status=&mine=1]`: VIEWER hanya nampak permohonan sendiri.
-- `approve`: `{ kuantitiLulus?, catatan? }` (kuantiti lulus ≤ dipohon). ADMIN_STOR tidak boleh lulus permohonan sendiri.
+- `approve`: `{ catatan? }`. ADMIN_STOR tidak boleh lulus permohonan sendiri. Kelulusan untuk kuantiti penuh yang dipohon.
 - `reject`: `{ catatan }` wajib (≥ 3 aksara).
-- `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan) dan simpan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
+- `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan), isi `FULFILLED_*` dan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
 - `cancel`: pemohon sahaja, semasa `MENUNGGU`.
-- Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).
+- Catatan setiap tindakan ditambah pada `CATATAN` (contoh `Lulus: ambil di stor`). Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).
 
 ## `GET /api/audit`
 

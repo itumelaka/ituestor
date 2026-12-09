@@ -11,9 +11,8 @@ Senarai semak untuk menjadikan ITU eSTOR sistem stor tunggal. Tandakan setiap la
   cd worker; npm ci; npx wrangler deploy
   ```
 - [ ] Hard refresh aplikasi (Ctrl+Shift+R), log masuk, pastikan butang Google dan dashboard muncul.
-- [ ] Tab **USERS**: tambah header `SESI_SAH_SELEPAS` di lajur kosong pertama (untuk "Log keluar semua peranti" dan gantung serta-merta).
-- [ ] Tab **PERMOHONAN** baharu, baris 1 (15 lajur):
-  `REQUEST_ID, TIMESTAMP, PEMOHON_EMAIL, PEMOHON_NAMA, BAHAGIAN, TUJUAN, ITEM_ID, KUANTITI, STATUS, KUANTITI_LULUS, DIPROSES_OLEH, DIPROSES_PADA, CATATAN_PROSES, TRANSACTION_ID, UPDATED_AT`
+- [x] Tab **USERS**: header `SESI_SAH_SELEPAS` (lajur K) telah ditambah pada 9 Dis 2026.
+- [x] Tab **REQUESTS** sedia ada digunakan untuk Permohonan (tiada tab baharu diperlukan).
 - [ ] Kongsi spreadsheet hanya kepada service account Worker dan pentadbir. Pengguna biasa guna aplikasi sahaja.
 - [ ] Lindungi tab `AUDIT_LOG` (Data → Protect sheets and ranges) supaya hanya service account boleh edit.
 
