@@ -2129,6 +2129,94 @@ async function revokeOwnSessionsRoute(request: Request, env: Env): Promise<Respo
 	return Response.json({ success: true, revokedAt });
 }
 
+const MANAGEABLE_USER_STATUSES = new Set(["AKTIF", "DIGANTUNG"]);
+
+interface UserUpdatePayload {
+	role: string;
+	status: string;
+	sebab: string;
+}
+
+function validateUserUpdate(value: unknown): UserUpdatePayload {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Data kemas kini pengguna diperlukan.");
+	}
+	const input = value as Record<string, unknown>;
+	const role = normalizeSpaces(String(input.role ?? "")).toLocaleUpperCase("ms");
+	const status = normalizeSpaces(String(input.status ?? "")).toLocaleUpperCase("ms");
+	const sebab = normalizeSpaces(String(input.sebab ?? ""));
+	if (!ALLOWED_ROLES.has(role)) throw new ApiError(400, "VALIDATION_ERROR", "Peranan pengguna tidak sah.");
+	if (!MANAGEABLE_USER_STATUSES.has(status)) throw new ApiError(400, "VALIDATION_ERROR", "Status pengguna tidak sah.");
+	if (sebab.length < 3 || sebab.length > 300) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Sebab perubahan perlu 3 hingga 300 aksara.");
+	}
+	return { role, status, sebab };
+}
+
+/** SUPER_ADMIN tukar peranan atau gantung/aktifkan semula pengguna sedia ada. */
+async function updateUserRoute(request: Request, env: Env, userIdInput: string): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	if (authorization.user.role !== "SUPER_ADMIN") {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya SUPER_ADMIN boleh mengurus pengguna.");
+	}
+	const userId = normalizedUserId(userIdInput);
+	const payload = validateUserUpdate(await readJsonBody(request));
+	const usersData = await getSheetValues(env, env.USERS_SHEET, authorization.googleAccessToken);
+	const records = rowsToRecords(usersData);
+	const recordIndex = records.findIndex((candidate) => String(candidate.USER_ID ?? "").trim() === userId);
+	if (recordIndex < 0) throw new ApiError(404, "USER_NOT_FOUND", "Pengguna tidak ditemui.");
+	const record = records[recordIndex];
+	const current = userFromRecord(record);
+	if (current.email === authorization.user.email) {
+		throw new ApiError(409, "SELF_UPDATE_NOT_ALLOWED", "Anda tidak boleh menukar peranan atau status sendiri.");
+	}
+	if (!MANAGEABLE_USER_STATUSES.has(current.status)) {
+		throw new ApiError(409, "USER_STATUS_CONFLICT", "Hanya pengguna AKTIF atau DIGANTUNG boleh dikemas kini.");
+	}
+	if (current.role === payload.role && current.status === payload.status) {
+		return Response.json({ success: true, changed: false, user: publicAccessUser(record) });
+	}
+	const headers = requireSheetHeaders(usersData, ["USER_ID", "ROLE", "STATUS", "UPDATED_AT"]);
+	const before = { ...record };
+	const updatedAt = malaysiaTimestamp();
+	record.ROLE = payload.role;
+	record.STATUS = payload.status;
+	record.UPDATED_AT = updatedAt;
+	const rowNumber = recordIndex + 2;
+	const updates = [
+		{ columnIndex: headers.indexOf("ROLE"), rowNumber, value: payload.role },
+		{ columnIndex: headers.indexOf("STATUS"), rowNumber, value: payload.status },
+		{ columnIndex: headers.indexOf("UPDATED_AT"), rowNumber, value: updatedAt },
+	];
+	const revokeColumn = headers.indexOf("SESI_SAH_SELEPAS");
+	if (revokeColumn >= 0 && payload.status !== "AKTIF") {
+		record.SESI_SAH_SELEPAS = new Date(Date.now() + 1000).toISOString();
+		updates.push({ columnIndex: revokeColumn, rowNumber, value: record.SESI_SAH_SELEPAS });
+	}
+	await updateSheetCells(env, env.USERS_SHEET, authorization.googleAccessToken, updates);
+
+	const auditData = await getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken);
+	await appendSheetRecord(
+		env,
+		env.AUDIT_LOG_SHEET,
+		authorization.googleAccessToken,
+		requireSheetHeaders(auditData, ["AUDIT_ID", "ACTION", "MODULE", "RECORD_ID"]),
+		{
+			AUDIT_ID: await stableId("AUD", `user-update:${userId}:${updatedAt}:${payload.role}:${payload.status}`),
+			TIMESTAMP: updatedAt,
+			USER_EMAIL: authorization.user.email,
+			USER_NAME: authorization.user.nama,
+			ACTION: "UPDATE_USER",
+			MODULE: "USER",
+			RECORD_ID: userId,
+			BEFORE_JSON: JSON.stringify(before),
+			AFTER_JSON: JSON.stringify(record),
+			CATATAN: payload.sebab,
+		},
+	);
+	return Response.json({ success: true, changed: true, user: publicAccessUser(record) });
+}
+
 async function userListRoute(request: Request, env: Env): Promise<Response> {
 	const authorization = await authorizeRequest(request, env);
 	if (authorization.user.role !== "SUPER_ADMIN") {
@@ -2962,6 +3050,20 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 				path: url.pathname,
 				status: safeError.status,
 			}));
+			return addCorsHeaders(errorResponse(safeError), origin);
+		}
+	}
+
+	const userUpdateMatch = url.pathname.match(/^\/api\/users\/([^/]+)$/);
+	if (request.method === "PATCH" && userUpdateMatch) {
+		try {
+			return addCorsHeaders(await updateUserRoute(request, env, userUpdateMatch[1]), origin);
+		} catch (error) {
+			const apiError = error instanceof ApiError ? error : new ApiError(500, "WRITE_FAILED", "Pengguna tidak dapat dikemas kini.");
+			const safeError = apiError.status >= 500 && !["AUTH_CONFIG_ERROR", "AUTH_SERVICE_ERROR"].includes(apiError.code)
+				? new ApiError(500, "WRITE_FAILED", "Pengguna tidak dapat dikemas kini.")
+				: apiError;
+			if (safeError.status >= 500) console.error(JSON.stringify({ message: "user update route failed", code: safeError.code, path: url.pathname, status: safeError.status }));
 			return addCorsHeaders(errorResponse(safeError), origin);
 		}
 	}

@@ -2746,4 +2746,85 @@ describe("ITU eSTOR Worker", () => {
 			expect(revoke.status).toBe(401);
 		});
 	});
+	describe("user management", () => {
+		const staff = () => activeUser({ userId: "USR-STAFF", nama: "Staf", email: "staf@example.com", role: "PEMBANTU_STOR", status: "AKTIF" });
+		const patch = (userId: string, body: unknown, token?: string) => dispatch(
+			`/api/users/${userId}`,
+			"PATCH",
+			{ ...bearerHeaders(token), "Content-Type": "application/json", Origin: PRODUCTION_ORIGIN },
+			JSON.stringify(body),
+		);
+
+		it("changes a user's role with an audit record", async () => {
+			const audits: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], auditRows: audits });
+			const response = await patch("USR-STAFF", { role: "ADMIN_STOR", status: "AKTIF", sebab: "Naik pangkat" });
+			const body = await response.json<{ changed: boolean; user: Record<string, string> }>();
+			expect(response.status).toBe(200);
+			expect(response.headers.get("Access-Control-Allow-Origin")).toBe(PRODUCTION_ORIGIN);
+			expect(body.changed).toBe(true);
+			expect(body.user).toMatchObject({ role: "ADMIN_STOR", status: "AKTIF" });
+			expect(audits).toHaveLength(1);
+			expect(audits[0]?.[AUDIT_HEADERS.indexOf("ACTION")]).toBe("UPDATE_USER");
+		});
+
+		it("suspends a user, blocks their access and revokes sessions", async () => {
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], withSessionColumn: true });
+			const response = await patch("USR-STAFF", { role: "PEMBANTU_STOR", status: "DIGANTUNG", sebab: "Cuti panjang" });
+			expect(response.status).toBe(200);
+			const staffToken = await mintSessionToken("staf@example.com");
+			const blocked = await dispatch("/api/items", "GET", bearerHeaders(staffToken));
+			expect(blocked.status).toBe(401);
+		});
+
+		it("returns unchanged without writing when nothing changes", async () => {
+			const audits: string[][] = [];
+			const fetchMock = mockAuthenticatedFetch({ users: [activeUser(), staff()], auditRows: audits });
+			const response = await patch("USR-STAFF", { role: "PEMBANTU_STOR", status: "AKTIF", sebab: "Tiada" });
+			expect(response.status).toBe(200);
+			expect((await response.json<{ changed: boolean }>()).changed).toBe(false);
+			expect(audits).toHaveLength(0);
+			expect(fetchMock.mock.calls.some(([input, init]) => String(input).includes("sheets.googleapis.com") && ["POST", "PUT"].includes(String(init?.method)))).toBe(false);
+		});
+
+		it("refuses self changes", async () => {
+			mockAuthenticatedFetch({ users: [activeUser(), staff()] });
+			const response = await patch("USR-0001", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" });
+			expect(response.status).toBe(409);
+			expect(await response.json()).toMatchObject({ error: "SELF_UPDATE_NOT_ALLOWED" });
+		});
+
+		it("lets a SUPER_ADMIN demote another SUPER_ADMIN", async () => {
+			const otherAdmin = activeUser({ userId: "USR-ADMIN2", email: "admin2@example.com", role: "SUPER_ADMIN", status: "DIGANTUNG" });
+			const target = activeUser({ userId: "USR-ADMIN3", email: "admin3@example.com", role: "SUPER_ADMIN", status: "AKTIF" });
+			mockAuthenticatedFetch({ users: [activeUser(), otherAdmin, target] });
+			const ok = await patch("USR-ADMIN3", { role: "VIEWER", status: "AKTIF", sebab: "Tukar tugas" });
+			expect(ok.status).toBe(200);
+		});
+
+		it("refuses non SUPER_ADMIN callers", async () => {
+			mockAuthenticatedFetch({ users: [activeUser({ role: "ADMIN_STOR" }), staff()] });
+			const response = await patch("USR-STAFF", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" });
+			expect(response.status).toBe(403);
+		});
+
+		it("validates role, status and reason", async () => {
+			mockAuthenticatedFetch({ users: [activeUser(), staff()] });
+			for (const body of [
+				{ role: "ROOT", status: "AKTIF", sebab: "Ujian" },
+				{ role: "VIEWER", status: "DITOLAK", sebab: "Ujian" },
+				{ role: "VIEWER", status: "AKTIF", sebab: "" },
+				[],
+			]) {
+				expect((await patch("USR-STAFF", body)).status).toBe(400);
+			}
+		});
+
+		it("refuses pending users and unknown ids", async () => {
+			mockAuthenticatedFetch({ users: [activeUser(), activeUser({ userId: "USR-PENDING", email: "p@example.com", role: "", status: "MENUNGGU" })] });
+			expect((await patch("USR-PENDING", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" })).status).toBe(409);
+			expect((await patch("USR-TIADA", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" })).status).toBe(404);
+			expect((await patch("bukan-id", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" })).status).toBe(404);
+		});
+	});
 });

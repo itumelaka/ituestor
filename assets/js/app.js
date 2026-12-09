@@ -1337,9 +1337,35 @@ function userStatusClass(status) {
   return "api-inactive";
 }
 
+const USER_ROLES = ["VIEWER", "PEMBANTU_STOR", "ADMIN_STOR", "SUPER_ADMIN"];
+
+function userEditControls(user) {
+  if (normalizeEmailText(user.email) === normalizeEmailText(currentApplicationUser?.email)) {
+    return '<span class="user-decision-complete">Akaun anda</span>';
+  }
+  const name = escapeHtml(user.nama || user.email);
+  return `<div class="user-decision-controls user-edit-controls">
+    <label><span class="sr-only">Peranan untuk ${name}</span>
+      <select data-user-role>${USER_ROLES.map((role) => `<option value="${role}"${role === user.role ? " selected" : ""}>${role}</option>`).join("")}</select>
+    </label>
+    <label><span class="sr-only">Status untuk ${name}</span>
+      <select data-user-status>${["AKTIF", "DIGANTUNG"].map((status) => `<option value="${status}"${status === user.status ? " selected" : ""}>${status}</option>`).join("")}</select>
+    </label>
+    <label><span class="sr-only">Sebab perubahan untuk ${name}</span>
+      <input type="text" data-user-reason maxlength="300" placeholder="Sebab perubahan">
+    </label>
+    <button type="button" class="approve-user" data-user-action="update" data-user-id="${escapeHtml(user.userId)}">Simpan</button>
+  </div>`;
+}
+
+function normalizeEmailText(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
 function userDecisionControls(user, card = false) {
-  if (user.status !== "MENUNGGU") return `<span class="user-decision-complete">${user.status === "AKTIF" ? "Diluluskan" : "Tiada tindakan"}</span>`;
-  const roles = ["VIEWER", "PEMBANTU_STOR", "ADMIN_STOR", "SUPER_ADMIN"];
+  if (["AKTIF", "DIGANTUNG"].includes(user.status)) return userEditControls(user);
+  if (user.status !== "MENUNGGU") return '<span class="user-decision-complete">Tiada tindakan</span>';
+  const roles = USER_ROLES;
   return `<div class="user-decision-controls">
     <label><span class="sr-only">Peranan untuk ${escapeHtml(user.nama || user.email)}</span>
       <select data-user-role>${roles.map((role) => `<option value="${role}"${role === "VIEWER" ? " selected" : ""}>${role}</option>`).join("")}</select>
@@ -1416,6 +1442,7 @@ async function submitUserDecision(button) {
   const action = button.dataset.userAction;
   const record = button.closest(".user-record");
   const role = record?.querySelector("[data-user-role]")?.value || "VIEWER";
+  if (action === "update") return submitUserUpdate(button, userId, role, record);
   if (!userId || !["approve", "reject"].includes(action)) return;
   userDecisionSubmitting = true;
   document.querySelectorAll("[data-user-action]").forEach((control) => { control.disabled = true; });
@@ -1449,7 +1476,85 @@ async function submitUserDecision(button) {
   }
 }
 
+// Halaman tambahan (assets/js/pages.js) mendaftar diri di sini.
+const extraViews = new Map();
+
+function registerExtraView(hash, options) {
+  extraViews.set(hash, options);
+}
+
+const USER_UPDATE_ERRORS = {
+  SELF_UPDATE_NOT_ALLOWED: "Anda tidak boleh menukar peranan atau status sendiri.",
+  USER_STATUS_CONFLICT: "Status pengguna telah berubah. Muat semula senarai.",
+  VALIDATION_ERROR: "Isi sebab perubahan (sekurang-kurangnya 3 aksara).",
+  ROLE_NOT_ALLOWED: "Hanya SUPER_ADMIN boleh mengurus pengguna."
+};
+
+async function submitUserUpdate(button, userId, role, record) {
+  const status = record?.querySelector("[data-user-status]")?.value || "AKTIF";
+  const sebab = record?.querySelector("[data-user-reason]")?.value.trim() || "";
+  if (sebab.length < 3) {
+    setUserManagementState("error", USER_UPDATE_ERRORS.VALIDATION_ERROR);
+    record?.querySelector("[data-user-reason]")?.focus();
+    return;
+  }
+  userDecisionSubmitting = true;
+  document.querySelectorAll("[data-user-action]").forEach((control) => { control.disabled = true; });
+  setUserManagementState("loading", "Menyimpan perubahan pengguna…");
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${currentSession.access_token}`
+      },
+      body: JSON.stringify({ role, status, sebab })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
+      return;
+    }
+    if (!response.ok || data.success !== true) {
+      setUserManagementState("error", USER_UPDATE_ERRORS[data.error] || "Perubahan pengguna tidak dapat disimpan.", true);
+      return;
+    }
+    await refreshUsersData();
+    setUserManagementState("success", data.changed ? "Perubahan pengguna disimpan." : "Tiada perubahan untuk disimpan.");
+  } catch {
+    setUserManagementState("error", "Perubahan pengguna tidak dapat disimpan. Cuba lagi.", true);
+  } finally {
+    userDecisionSubmitting = false;
+    document.querySelectorAll("[data-user-action]").forEach((control) => { control.disabled = false; });
+  }
+}
+
 function showView(hash) {
+  const extra = extraViews.get(hash);
+  const extraActive = Boolean(extra && (!extra.canShow || extra.canShow()));
+  extraViews.forEach((view, key) => {
+    const element = document.getElementById(key.slice(1));
+    if (element) element.hidden = !(extraActive && key === hash);
+  });
+  if (extraActive) {
+    elements.dashboardView.hidden = true;
+    elements.registerView.hidden = true;
+    elements.incomingView.hidden = true;
+    elements.outgoingView.hidden = true;
+    elements.transactionView.hidden = true;
+    elements.userManagementView.hidden = true;
+    searchBox.hidden = true;
+    document.title = `${extra.title} | ITU eSTOR`;
+    navLinks.forEach((link) => {
+      const active = link.getAttribute("href") === hash;
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    if (accessGranted && extra.onShow) extra.onShow();
+    return;
+  }
   const register = hash === "#daftar-item";
   const incoming = hash === "#barang-masuk";
   const outgoing = hash === "#barang-keluar";

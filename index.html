@@ -516,7 +516,7 @@
           <div>
             <p class="eyebrow">KAWALAN AKSES</p>
             <h1>Pengurusan Pengguna</h1>
-            <p>Luluskan permohonan log masuk Google dan tetapkan peranan pengguna eSTOR.</p>
+            <p>Luluskan permohonan log masuk Google, tukar peranan atau gantung akses pengguna. Setiap perubahan direkod dalam audit.</p>
           </div>
           <span class="register-icon" aria-hidden="true">👥</span>
         </section>
@@ -537,6 +537,54 @@
           </div>
           <div class="item-cards user-cards" id="userManagementCards"></div>
         </section>
+      </main>
+
+      <main id="tetapan" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">AKAUN &amp; SISTEM</p>
+            <h1>Tetapan</h1>
+            <p>Profil anda, kawalan sesi dan maklumat sistem.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">⚙️</span>
+        </section>
+
+        <div class="data-state is-ready" id="settingsState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="settingsStateMessage"></span>
+        </div>
+
+        <div class="estor-grid">
+          <section class="estor-card" aria-labelledby="settingsProfileTitle">
+            <h2 id="settingsProfileTitle">Profil</h2>
+            <dl class="item-details" id="settingsProfile"></dl>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsSessionTitle">
+            <h2 id="settingsSessionTitle">Sesi &amp; keselamatan</h2>
+            <p>Sesi log masuk tamat sendiri selepas 12 jam. Jika telefon atau komputer hilang, batalkan semua sesi supaya peranti lain dilog keluar.</p>
+            <label class="estor-check"><input type="checkbox" id="revokeSessionsConfirm"> Saya faham semua peranti saya akan dilog keluar.</label>
+            <div class="estor-actions">
+              <button type="button" class="estor-button danger" id="revokeSessions">Log keluar semua peranti</button>
+              <button type="button" class="estor-button" id="settingsLogout">Log keluar peranti ini</button>
+            </div>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsSystemTitle">
+            <h2 id="settingsSystemTitle">Sistem</h2>
+            <dl class="item-details">
+              <div><dt>Status API</dt><dd id="settingsApiStatus">—</dd></div>
+              <div><dt>Log masuk</dt><dd>Google Sign-In</dd></div>
+              <div><dt>Pangkalan data</dt><dd>Google Sheets (melalui Worker)</dd></div>
+              <div><dt>Dokumen</dt><dd><a href="./privacy.html">Dasar Privasi</a> · <a href="./terms.html">Terma</a></dd></div>
+            </dl>
+          </section>
+
+          <section class="estor-card" aria-labelledby="settingsRolesTitle">
+            <h2 id="settingsRolesTitle">Peranan pengguna</h2>
+            <table class="estor-table"><tbody id="settingsRoles"></tbody></table>
+          </section>
+        </div>
       </main>
     </div>
   </div>
@@ -637,5 +685,6 @@
   <button class="help-button" type="button" aria-label="Bantuan"><b>?</b><span>BANTUAN</span></button>
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script src="./assets/js/app.js"></script>
+  <script src="./assets/js/pages.js"></script>
 </body>
 </html>
