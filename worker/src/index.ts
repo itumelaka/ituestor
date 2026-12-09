@@ -2499,6 +2499,55 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	return Response.json({ success: true, replayed: false, request: publicRequest(record) });
 }
 
+/* ---------- Log audit ---------- */
+
+const AUDIT_VIEW_ROLES = new Set(["SUPER_ADMIN", "ADMIN_STOR"]);
+
+async function auditListRoute(request: Request, env: Env, url: URL): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	if (!AUDIT_VIEW_ROLES.has(authorization.user.role)) {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya ADMIN_STOR atau SUPER_ADMIN boleh melihat log audit.");
+	}
+	const auditData = await getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken);
+	const search = normalizedLookupText(url.searchParams.get("search"));
+	const moduleFilter = String(url.searchParams.get("module") ?? "").trim().toUpperCase();
+	const from = dateKeyParam(url, "from");
+	const to = dateKeyParam(url, "to");
+	const limit = transactionLimit(url);
+	const audits = rowsToRecords(auditData)
+		.map((record) => ({
+			auditId: record.AUDIT_ID ?? "",
+			timestamp: record.TIMESTAMP ?? "",
+			userEmail: normalizeEmail(record.USER_EMAIL),
+			userName: record.USER_NAME ?? "",
+			action: record.ACTION ?? "",
+			module: String(record.MODULE ?? "").trim().toUpperCase(),
+			recordId: record.RECORD_ID ?? "",
+			catatan: record.CATATAN ?? "",
+			before: String(record.BEFORE_JSON ?? "").slice(0, 4000),
+			after: String(record.AFTER_JSON ?? "").slice(0, 4000),
+		}))
+		.filter((audit) => {
+			if (moduleFilter && audit.module !== moduleFilter) return false;
+			if (from || to) {
+				const date = new Date(audit.timestamp);
+				if (!Number.isFinite(date.getTime())) return false;
+				const key = malaysiaDateKey(date);
+				if ((from && key < from) || (to && key > to)) return false;
+			}
+			return !search || [audit.auditId, audit.userEmail, audit.userName, audit.action, audit.recordId, audit.catatan]
+				.some((value) => normalizedLookupText(value).includes(search));
+		})
+		.sort((left, right) => transactionDateValue(right.timestamp) - transactionDateValue(left.timestamp));
+	return Response.json({
+		success: true,
+		total: audits.length,
+		count: Math.min(audits.length, limit),
+		modules: [...new Set(rowsToRecords(auditData).map((record) => String(record.MODULE ?? "").trim().toUpperCase()).filter(Boolean))].sort(),
+		audits: audits.slice(0, limit),
+	});
+}
+
 async function userListRoute(request: Request, env: Env): Promise<Response> {
 	const authorization = await authorizeRequest(request, env);
 	if (authorization.user.role !== "SUPER_ADMIN") {
@@ -3389,6 +3438,14 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 			return addCorsHeaders(await requestActionRoute(request, env, requestActionMatch[1], requestActionMatch[2]), origin);
 		} catch (error) {
 			return addCorsHeaders(errorResponse(safeRouteError(error, "Permohonan tidak dapat diproses.", url.pathname)), origin);
+		}
+	}
+
+	if (request.method === "GET" && url.pathname === "/api/audit") {
+		try {
+			return addCorsHeaders(await auditListRoute(request, env, url), origin);
+		} catch (error) {
+			return addCorsHeaders(errorResponse(safeRouteError(error, "Log audit tidak dapat dimuatkan.", url.pathname)), origin);
 		}
 	}
 

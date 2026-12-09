@@ -60,6 +60,7 @@
         <a class="nav-link" href="#laporan"><span>📊</span>Laporan</a>
         <a class="nav-link" href="#carian"><span>🔍</span>Carian</a>
         <a class="nav-link" id="userManagementNav" href="#pengguna" hidden><span>👥</span>Pengguna</a>
+        <a class="nav-link" id="auditNav" href="#audit" hidden><span>🛡️</span>Log Audit</a>
         <a class="nav-link" href="#tetapan"><span>⚙️</span>Tetapan</a>
       </nav>
 
@@ -706,6 +707,42 @@
               <tbody id="reportCategoryRows"></tbody></table>
           </section>
         </div>
+      </main>
+
+      <main id="audit" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">JEJAK AUDIT</p>
+            <h1>Log Audit</h1>
+            <p>Rekod setiap perubahan: siapa, bila, apa dan nilai sebelum/selepas. Log tidak boleh diubah dari aplikasi.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">🛡️</span>
+        </section>
+
+        <div class="data-state is-ready" id="auditState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="auditStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide">
+          <form class="estor-form" id="auditForm">
+            <label>Cari<input type="search" id="auditSearch" placeholder="Pengguna, tindakan, ID rekod, catatan"></label>
+            <label>Modul<select id="auditModule"><option value="">Semua modul</option></select></label>
+            <label>Dari<input type="date" id="auditFrom"></label>
+            <label>Hingga<input type="date" id="auditTo"></label>
+            <div class="estor-actions"><button type="submit" class="estor-button primary">Tapis</button></div>
+          </form>
+          <p class="estor-note" id="auditSummary"></p>
+        </section>
+
+        <section class="estor-card wide">
+          <div class="estor-table-wrap">
+            <table class="estor-table audit-table">
+              <thead><tr><th>Masa</th><th>Pengguna</th><th>Tindakan</th><th>Rekod</th><th>Catatan</th><th>Butiran</th></tr></thead>
+              <tbody id="auditRows"><tr><td colspan="6" class="empty-state">Menunggu log audit…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </main>
 
       <main id="tetapan" class="page-view estor-page" hidden>
