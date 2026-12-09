@@ -59,6 +59,8 @@ const NEGATIVE_TRANSACTION_TYPES = new Set([
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 const DEFAULT_TRANSACTION_LIMIT = 200;
 const MAX_TRANSACTION_LIMIT = 500;
+const MAX_RANGED_TRANSACTION_LIMIT = 5000;
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const IDEMPOTENCY_KEY_PATTERN =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -1720,13 +1722,23 @@ function malaysiaDateKey(date = new Date()): string {
 	}).format(date);
 }
 
-function transactionLimit(url: URL): number {
+function transactionLimit(url: URL, ranged = false): number {
 	const input = url.searchParams.get("limit");
 	if (input === null || input === "") return DEFAULT_TRANSACTION_LIMIT;
 	if (!/^\d+$/.test(input)) {
 		throw new ApiError(400, "VALIDATION_ERROR", "Had transaksi tidak sah.");
 	}
-	return Math.min(MAX_TRANSACTION_LIMIT, Math.max(1, Number(input)));
+	return Math.min(ranged ? MAX_RANGED_TRANSACTION_LIMIT : MAX_TRANSACTION_LIMIT, Math.max(1, Number(input)));
+}
+
+/** Tarikh YYYY-MM-DD (waktu Malaysia) untuk penapis laporan. */
+function dateKeyParam(url: URL, name: "from" | "to"): string {
+	const value = String(url.searchParams.get(name) ?? "").trim();
+	if (!value) return "";
+	if (!DATE_KEY_PATTERN.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`))) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Tarikh mesti dalam format YYYY-MM-DD.");
+	}
+	return value;
 }
 
 async function transactionListRoute(
@@ -1752,7 +1764,18 @@ async function transactionListRoute(
 	const status = String(url.searchParams.get("status") ?? "").trim().toUpperCase();
 	const jenis = String(url.searchParams.get("jenis") ?? "").trim().toUpperCase();
 	const itemId = String(url.searchParams.get("itemId") ?? "").trim();
+	const from = dateKeyParam(url, "from");
+	const to = dateKeyParam(url, "to");
+	if (from && to && from > to) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Tarikh mula mesti sebelum tarikh akhir.");
+	}
 	const filtered = allTransactions.filter((transaction) => {
+		if (from || to) {
+			const date = new Date(transaction.timestamp);
+			if (!Number.isFinite(date.getTime())) return false;
+			const key = malaysiaDateKey(date);
+			if ((from && key < from) || (to && key > to)) return false;
+		}
 		const matchesSearch = !search || [
 			transaction.transactionId,
 			transaction.itemId,
@@ -1768,7 +1791,7 @@ async function transactionListRoute(
 			(!jenis || transaction.jenis.toUpperCase() === jenis) &&
 			(!itemId || transaction.itemId === itemId);
 	});
-	const limit = transactionLimit(url);
+	const limit = transactionLimit(url, Boolean(from || to));
 	const today = malaysiaDateKey();
 	const todaySah = allTransactions.filter((transaction) => {
 		if (transaction.status !== "SAH") return false;

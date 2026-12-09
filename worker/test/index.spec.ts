@@ -2827,4 +2827,36 @@ describe("ITU eSTOR Worker", () => {
 			expect((await patch("bukan-id", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" })).status).toBe(404);
 		});
 	});
+	describe("transaction date range", () => {
+		const rows = () => [
+			transactionRow({ TRANSACTION_ID: "TXN-NOV", TIMESTAMP: "2026-11-30T23:30:00+08:00" }),
+			transactionRow({ TRANSACTION_ID: "TXN-DEC1", TIMESTAMP: "2026-12-01T00:10:00+08:00" }),
+			transactionRow({ TRANSACTION_ID: "TXN-DEC31", TIMESTAMP: "2026-12-31T23:59:00+08:00" }),
+			transactionRow({ TRANSACTION_ID: "TXN-JAN", TIMESTAMP: "2027-01-01T00:00:00+08:00" }),
+		];
+
+		it("filters by Malaysia calendar date, inclusive", async () => {
+			mockAuthenticatedFetch({ transactionRows: rows() });
+			const response = await dispatch("/api/transactions?from=2026-12-01&to=2026-12-31", "GET", bearerHeaders());
+			const body = await response.json<{ transactions: Array<{ transactionId: string }>; matched: number }>();
+			expect(response.status).toBe(200);
+			expect(body.transactions.map((t) => t.transactionId).sort()).toEqual(["TXN-DEC1", "TXN-DEC31"]);
+			expect(body.matched).toBe(2);
+		});
+
+		it("allows a higher limit for ranged queries only", async () => {
+			mockAuthenticatedFetch({ transactionRows: rows() });
+			const ranged = await dispatch("/api/transactions?from=2026-01-01&limit=5000", "GET", bearerHeaders());
+			expect((await ranged.json<{ limit: number }>()).limit).toBe(5000);
+			const plain = await dispatch("/api/transactions?limit=5000", "GET", bearerHeaders());
+			expect((await plain.json<{ limit: number }>()).limit).toBe(500);
+		});
+
+		it("rejects invalid or reversed dates", async () => {
+			mockAuthenticatedFetch({ transactionRows: rows() });
+			for (const query of ["from=2026-13-45", "to=09/12/2026", "from=2026-12-31&to=2026-12-01"]) {
+				expect((await dispatch(`/api/transactions?${query}`, "GET", bearerHeaders())).status).toBe(400);
+			}
+		});
+	});
 });

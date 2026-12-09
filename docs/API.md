@@ -283,6 +283,10 @@ Parameter pilihan:
 
 `summary.todaySah` menggunakan zon `Asia/Kuala_Lumpur` dan mengecualikan transaksi `DIBATALKAN`.
 
+### Penapis tarikh (Laporan)
+
+`GET /api/transactions?from=YYYY-MM-DD&to=YYYY-MM-DD` menapis mengikut tarikh kalendar Malaysia (inklusif). Bila `from`/`to` diberi, `limit` boleh sampai 5000 (biasa: 500). Tarikh tidak sah atau `from > to` → `400 VALIDATION_ERROR`.
+
 ## `POST /api/transactions/:transactionId/cancel`
 
 Hanya `SUPER_ADMIN` dan `ADMIN_STOR` boleh membatalkan transaksi `SAH`.
