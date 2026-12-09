@@ -735,3 +735,35 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
   .cancel-actions { align-items: stretch; flex-direction: column-reverse; }
   .cancel-actions button { width: 100%; }
 }
+
+/* ---------- Halaman tambahan (pages.js) ---------- */
+.estor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 13px; }
+.estor-card {
+  min-width: 0; padding: 16px 17px; background: rgba(251,248,243,.92);
+  border: 1px solid #e7ded4; border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.estor-card.wide { grid-column: 1 / -1; }
+.estor-card h2 { margin: 0 0 12px; color: var(--blue-dark); font-size: 15px; }
+.estor-card p { margin: 0 0 12px; color: var(--muted); }
+.estor-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.estor-button {
+  min-height: 38px; padding: 8px 14px; color: var(--blue-dark); background: #fffaf4;
+  border: 1px solid #d9cbbb; border-radius: 10px; font: inherit; font-weight: 900; cursor: pointer;
+}
+.estor-button.primary { color: #fff; background: #14569c; border-color: #14569c; }
+.estor-button.danger { color: #fff; background: #b8372b; border-color: #b8372b; }
+.estor-button:disabled { opacity: .55; cursor: not-allowed; }
+.estor-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+.estor-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.estor-table th, .estor-table td { padding: 8px 9px; white-space: normal; overflow-wrap: anywhere; border-bottom: 1px solid #eadfd3; text-align: left; vertical-align: top; }
+.estor-table th { color: var(--muted); font-size: 9px; text-transform: uppercase; }
+.estor-table tr.is-current td { background: #e3edf8; }
+.estor-table td.num, .estor-table th.num { text-align: right; white-space: nowrap; }
+.estor-table-wrap { overflow-x: auto; }
+.estor-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.estor-form label { display: grid; gap: 6px; color: #3e3a36; font-size: 9px; font-weight: 900; text-transform: uppercase; }
+.estor-form input, .estor-form select, .estor-form textarea {
+  min-height: 38px; padding: 8px 10px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; font: inherit; font-size: 13px; text-transform: none;
+}
+.user-edit-controls input { min-width: 150px; min-height: 38px; padding: 6px 10px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; font: inherit; font-size: 12px; }
+@media (max-width: 900px) { .estor-grid { grid-template-columns: 1fr; } }

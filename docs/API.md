@@ -67,6 +67,7 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `GET /api/users` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/approve` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
+| `PATCH /api/users/:userId` | Ya | Tidak | Tidak | Tidak |
 | `GET /api/items` | Ya | Ya | Ya | Ya |
 | `POST /api/items` | Ya | Ya | Tidak | Tidak |
 | `POST /api/transactions/in` | Ya | Ya | Ya | Tidak |
@@ -112,6 +113,19 @@ Bagi akaun Google baharu, endpoint menambah rekod `USERS` berstatus `MENUNGGU`, 
 - `POST /api/users/:userId/reject` menetapkan `STATUS = DITOLAK` dan merekod audit `REJECT_ACCESS`.
 - Penghantaran e-mel menggunakan relay Google Apps Script yang berjalan sebagai `itumelaka@gmail.com`. Worker menandatangani setiap permintaan menggunakan HMAC SHA-256 melalui rahsia `EMAIL_WEBHOOK_SECRET`; URL `/exec` disimpan sebagai `EMAIL_WEBHOOK_URL`. Kedua-dua nilai mesti dikonfigurasi sebagai Worker secrets dan rahsia yang sama mesti berada dalam Apps Script Property `ESTOR_EMAIL_WEBHOOK_SECRET`.
 - Permintaan e-mel hanya sah selama lima minit dan menggunakan nonce untuk mengurangkan risiko ulangan. Kejayaan direkod sebagai audit `SEND_ACCESS_APPROVED_EMAIL`; tindakan lulus yang dimainkan semula tidak menghantar e-mel kedua jika audit tersebut sudah wujud.
+
+## `PATCH /api/users/:userId`
+
+SUPER_ADMIN menukar peranan atau menggantung/mengaktifkan semula pengguna sedia ada.
+
+```json
+{ "role": "ADMIN_STOR", "status": "AKTIF", "sebab": "Naik pangkat" }
+```
+
+- `role`: `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR`, `VIEWER`. `status`: `AKTIF` atau `DIGANTUNG`. `sebab`: 3 hingga 300 aksara.
+- Hanya pengguna berstatus `AKTIF`/`DIGANTUNG` (bukan `MENUNGGU`/`DITOLAK`). Tidak boleh mengubah akaun sendiri (`409 SELF_UPDATE_NOT_ALLOWED`).
+- Tiada perubahan → `200 { changed: false }` tanpa tulis. Perubahan → audit `UPDATE_USER`.
+- Digantung + lajur `SESI_SAH_SELEPAS` wujud → semua sesi pengguna itu dibatalkan serta-merta (akses juga disekat melalui semakan `STATUS`).
 
 ## `GET /api/items`
 

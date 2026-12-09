@@ -1,4 +1,4 @@
-const CACHE_NAME = "ituestor-shell-v8";
+const CACHE_NAME = "ituestor-shell-v9";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   "./assets/css/style.css",
   "./assets/css/legal.css",
   "./assets/js/app.js",
+  "./assets/js/pages.js",
   "./assets/images/itu_estor_inventory_icon.png",
   "./assets/images/ituestor-header.png",
   "./assets/icons/icon-192.png",
