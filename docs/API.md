@@ -69,6 +69,11 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
 | `PATCH /api/users/:userId` | Ya | Tidak | Tidak | Tidak |
 | `GET /api/items` | Ya | Ya | Ya | Ya |
+| `GET /api/requests` | Semua | Semua | Semua | Sendiri |
+| `POST /api/requests` | Ya | Ya | Ya | Ya |
+| `POST /api/requests/:id/approve` / `reject` | Ya | Ya (bukan sendiri) | Tidak | Tidak |
+| `POST /api/requests/:id/issue` | Ya | Ya | Ya | Tidak |
+| `POST /api/requests/:id/cancel` | Pemohon | Pemohon | Pemohon | Pemohon |
 | `POST /api/items` | Ya | Ya | Tidak | Tidak |
 | `POST /api/transactions/in` | Ya | Ya | Ya | Tidak |
 | `GET /api/transactions` | Ya | Ya | Ya | Ya |
@@ -366,3 +371,23 @@ Tiada endpoint pemadaman fizikal transaksi. Kaedah atau laluan lain yang tidak d
 3. Salin Client ID ke `GOOGLE_CLIENT_ID` dalam `worker/wrangler.jsonc` dan `assets/js/app.js`.
 4. Jana secret sesi sekurang-kurangnya 32 aksara, contohnya `openssl rand -base64 48`, kemudian `npx wrangler secret put SESSION_SECRET` dalam folder `worker`.
 5. `npx wrangler deploy`, kemudian push frontend ke GitHub Pages.
+
+## Permohonan barang
+
+Menggunakan tab sedia ada `REQUESTS` (var `REQUESTS_SHEET`). Header yang diperlukan Worker:
+
+```text
+REQUEST_ID | REQUESTED_AT | REQUESTED_BY_EMAIL | REQUESTED_BY_NAME | ITEM_ID | KUANTITI | BAHAGIAN | TUJUAN | CATATAN | STATUS | APPROVED_BY_EMAIL | APPROVED_BY_NAME | APPROVED_AT | FULFILLED_BY_EMAIL | FULFILLED_BY_NAME | FULFILLED_AT | TRANSACTION_ID | UPDATED_AT
+```
+
+Lajur lain (`ASSET_APPROVAL_*`, `MANUAL_FORM_*`) dibiarkan kosong buat masa ini. Jika tab/header tiada → `503 REQUESTS_SHEET_MISSING`.
+
+Aliran status: `MENUNGGU` → `DILULUSKAN` → `DISERAHKAN`, atau `MENUNGGU` → `DITOLAK` / `DIBATALKAN`.
+
+- `POST /api/requests` (perlu `Idempotency-Key`): `{ itemId, kuantiti, bahagian, tujuan, catatan? }`. ID `REQ-…` deterministik daripada kunci.
+- `GET /api/requests[?status=&mine=1]`: VIEWER hanya nampak permohonan sendiri.
+- `approve`: `{ catatan? }`. ADMIN_STOR tidak boleh lulus permohonan sendiri. Kelulusan untuk kuantiti penuh yang dipohon.
+- `reject`: `{ catatan }` wajib (≥ 3 aksara).
+- `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan), isi `FULFILLED_*` dan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
+- `cancel`: pemohon sahaja, semasa `MENUNGGU`.
+- Catatan setiap tindakan ditambah pada `CATATAN` (contoh `Lulus: ambil di stor`). Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).

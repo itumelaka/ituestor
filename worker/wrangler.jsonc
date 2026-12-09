@@ -42,6 +42,7 @@
 "USERS_SHEET": "USERS",
 "TRANSACTIONS_SHEET": "TRANSACTIONS",
 "AUDIT_LOG_SHEET": "AUDIT_LOG",
+"REQUESTS_SHEET": "REQUESTS",
 "GOOGLE_CLIENT_ID": "868566462884-unkskc9uis0hhs226s7qq0olu421b8ku.apps.googleusercontent.com",
 "APP_URL": "https://itumelaka.github.io/ituestor/"
 }

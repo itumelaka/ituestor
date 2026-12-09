@@ -133,6 +133,14 @@ async function createTestPrivateKey(): Promise<string> {
 	].join("\n");
 }
 
+const REQUEST_HEADERS = [
+	"REQUEST_ID", "REQUESTED_AT", "REQUESTED_BY_EMAIL", "REQUESTED_BY_NAME", "ITEM_ID", "KUANTITI",
+	"BAHAGIAN", "TUJUAN", "CATATAN", "STATUS", "APPROVED_BY_EMAIL", "APPROVED_BY_NAME", "APPROVED_AT",
+	"FULFILLED_BY_EMAIL", "FULFILLED_BY_NAME", "FULFILLED_AT", "TRANSACTION_ID", "UPDATED_AT",
+	"ASSET_APPROVAL_STATUS", "ASSET_APPROVED_BY_NAME", "ASSET_APPROVED_BY_EMAIL", "ASSET_APPROVED_AT",
+	"MANUAL_FORM_NO", "MANUAL_FORM_URL",
+];
+
 function createTestEnv() {
 	return {
 		APP_ENV: "production",
@@ -178,6 +186,7 @@ type AuthenticatedFetchOptions = {
 	failUserAppend?: boolean;
 	failUserUpdate?: boolean;
 	withSessionColumn?: boolean;
+	requestRows?: string[][] | null;
 };
 
 const USERS_HEADERS = [
@@ -279,6 +288,7 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 	const transactions = options.transactionRows ?? [];
 	const transactionHeaders = options.transactionHeaders ?? TRANSACTION_HEADERS;
 	const audits = options.auditRows ?? [];
+	const requests = options.requestRows === undefined ? [] : options.requestRows;
 	let auditAppendFailuresRemaining = options.failAuditAppendOnce ? 1 : 0;
 	let itemAppendFailuresRemaining = options.failItemAppendOnce ? 1 : 0;
 
@@ -322,14 +332,14 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				};
 				expect(body.valueInputOption).toBe("RAW");
 				for (const update of body.data) {
-					const match = update.range.match(/^(MASTER_ITEM|USERS)!([A-Z]+)(\d+)$/);
+					const match = update.range.match(/^(MASTER_ITEM|USERS|REQUESTS)!([A-Z]+)(\d+)$/);
 					if (!match) throw new Error(`Julat kemas kini tidak sah: ${update.range}`);
 					const columnIndex = [...match[2]].reduce(
 						(value, character) => value * 26 + character.charCodeAt(0) - 64,
 						0,
 					) - 1;
 					const rowIndex = Number(match[3]) - 2;
-					const targetRows = match[1] === "USERS" ? users : rows;
+					const targetRows = match[1] === "USERS" ? users : match[1] === "REQUESTS" ? (requests ?? []) : rows;
 					if (!targetRows[rowIndex]) throw new Error("Baris tidak wujud.");
 					targetRows[rowIndex][columnIndex] = String(update.values[0]?.[0] ?? "");
 				}
@@ -365,6 +375,20 @@ function mockAuthenticatedFetch(options: AuthenticatedFetchOptions = {}) {
 				if (!users[rowIndex]) throw new Error("Baris pengguna tidak wujud.");
 				users[rowIndex][columnIndex] = String(body.values[0]?.[0] ?? "");
 				return Response.json({ updatedRows: 1, updatedCells: 1 });
+			}
+
+			if (decodedUrl.includes("/values/REQUESTS!A:Z")) {
+				if (!requests) return Response.json({ error: "Unable to parse range" }, { status: 400 });
+				if (decodedUrl.includes(":append")) {
+					const body = JSON.parse(String(init?.body)) as { values: string[][] };
+					requests.push(body.values[0] ?? []);
+					return Response.json({ updates: { updatedRows: 1 } });
+				}
+				return Response.json({
+					range: `REQUESTS!A1:X${requests.length + 1}`,
+					majorDimension: "ROWS",
+					values: [REQUEST_HEADERS, ...requests],
+				});
 			}
 
 			if (decodedUrl.includes("/values/USERS!A:Z:append")) {
@@ -2857,6 +2881,141 @@ describe("ITU eSTOR Worker", () => {
 			for (const query of ["from=2026-13-45", "to=09/12/2026", "from=2026-12-31&to=2026-12-01"]) {
 				expect((await dispatch(`/api/transactions?${query}`, "GET", bearerHeaders())).status).toBe(400);
 			}
+		});
+	});
+	describe("permohonan barang", () => {
+		const STAFF_EMAIL = "staf@example.com";
+		const staff = () => activeUser({ userId: "USR-STAFF", nama: "Staf", email: STAFF_EMAIL, role: "VIEWER" });
+		const requestHeaders = (token?: string, key: string = crypto.randomUUID()) => ({
+			...bearerHeaders(token), "Content-Type": "application/json", "Idempotency-Key": key, Origin: PRODUCTION_ORIGIN,
+		});
+		const json = (token?: string) => ({ ...bearerHeaders(token), "Content-Type": "application/json" });
+		const create = async (token: string, body: Record<string, unknown> = {}, key?: string) => dispatch("/api/requests", "POST",
+			requestHeaders(token, key), JSON.stringify({ itemId: "AT-0001", kuantiti: 3, bahagian: "Unit Ayam", tujuan: "Kegunaan pejabat", ...body }));
+		const col = (row: string[] | undefined, name: string) => row?.[REQUEST_HEADERS.indexOf(name)];
+
+		it("lets any active user create a request, idempotently, with audit", async () => {
+			const requests: string[][] = [];
+			const audits: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests, auditRows: audits });
+			const token = await mintSessionToken(STAFF_EMAIL);
+			const key = crypto.randomUUID();
+			const first = await create(token, {}, key);
+			expect(first.status).toBe(201);
+			const body = await first.json<{ request: { requestId: string; status: string; pemohonEmail: string } }>();
+			expect(body.request).toMatchObject({ status: "MENUNGGU", pemohonEmail: STAFF_EMAIL });
+			expect(body.request.requestId).toMatch(/^REQ-[A-F0-9]{24}$/);
+			const replay = await create(token, {}, key);
+			expect(replay.status).toBe(200);
+			expect(requests).toHaveLength(1);
+			expect(audits.filter((row) => row[AUDIT_HEADERS.indexOf("MODULE")] === "REQUEST")).toHaveLength(1);
+			const conflict = await create(token, { kuantiti: 9 }, key);
+			expect(conflict.status).toBe(409);
+		});
+
+		it("validates the request body and idempotency key", async () => {
+			mockAuthenticatedFetch({ requestRows: [] });
+			expect((await create(TEST_SESSION_TOKEN, { kuantiti: 0 })).status).toBe(400);
+			expect((await create(TEST_SESSION_TOKEN, { bahagian: "" })).status).toBe(400);
+			expect((await create(TEST_SESSION_TOKEN, { itemId: "TIADA" })).status).toBe(404);
+			const noKey = await dispatch("/api/requests", "POST", json(), JSON.stringify({ itemId: "AT-0001", kuantiti: 1, bahagian: "A", tujuan: "B" }));
+			expect(noKey.status).toBe(400);
+		});
+
+		it("reports a missing REQUESTS tab clearly", async () => {
+			mockAuthenticatedFetch({ requestRows: null });
+			const response = await dispatch("/api/requests", "GET", bearerHeaders());
+			expect(response.status).toBe(503);
+			expect(await response.json()).toMatchObject({ error: "REQUESTS_SHEET_MISSING" });
+		});
+
+		it("shows requesters only their own requests", async () => {
+			const requests: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests });
+			const staffToken = await mintSessionToken(STAFF_EMAIL);
+			await create(staffToken);
+			await create(TEST_SESSION_TOKEN);
+			const mine = await (await dispatch("/api/requests", "GET", bearerHeaders(staffToken))).json<{ scope: string; count: number }>();
+			expect(mine).toMatchObject({ scope: "mine", count: 1 });
+			const all = await (await dispatch("/api/requests", "GET", bearerHeaders())).json<{ scope: string; count: number; pending: number }>();
+			expect(all).toMatchObject({ scope: "all", count: 2, pending: 2 });
+		});
+
+		it("approves, then issues stock as a KELUAR transaction linked to the request", async () => {
+			const requests: string[][] = [];
+			const transactions: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests, transactionRows: transactions });
+			const staffToken = await mintSessionToken(STAFF_EMAIL);
+			const created = await (await create(staffToken, { kuantiti: 5 })).json<{ request: { requestId: string } }>();
+			const id = created.request.requestId;
+
+			const forbidden = await dispatch(`/api/requests/${id}/approve`, "POST", json(staffToken), "{}");
+			expect(forbidden.status).toBe(403);
+			const issueEarly = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
+			expect(issueEarly.status).toBe(409);
+
+			const approved = await dispatch(`/api/requests/${id}/approve`, "POST", json(), JSON.stringify({ catatan: "Ambil di stor" }));
+			expect(approved.status).toBe(200);
+			expect(col(requests[0], "STATUS")).toBe("DILULUSKAN");
+			expect(col(requests[0], "APPROVED_BY_EMAIL")).toBe(TEST_USER_EMAIL);
+			expect(col(requests[0], "CATATAN")).toBe("Lulus: Ambil di stor");
+
+			const issued = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
+			const issuedBody = await issued.json<{ request: { status: string; transactionId: string } }>();
+			expect(issued.status).toBe(200);
+			expect(issuedBody.request.status).toBe("DISERAHKAN");
+			expect(transactions).toHaveLength(1);
+			expect(transactions[0][TRANSACTION_HEADERS.indexOf("JENIS")]).toBe("KELUAR");
+			expect(transactions[0][TRANSACTION_HEADERS.indexOf("KUANTITI")]).toBe(5);
+			expect(col(requests[0], "FULFILLED_BY_EMAIL")).toBe(TEST_USER_EMAIL);
+			expect(col(requests[0], "TRANSACTION_ID")).toBe(issuedBody.request.transactionId);
+			expect(transactions[0][TRANSACTION_HEADERS.indexOf("TRANSACTION_ID")]).toBe(issuedBody.request.transactionId);
+
+			const again = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
+			expect(again.status).toBe(200);
+			expect(transactions).toHaveLength(1);
+		});
+
+		it("refuses to issue more than current stock", async () => {
+			const requests: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests });
+			const staffToken = await mintSessionToken(STAFF_EMAIL);
+			const created = await (await create(staffToken, { kuantiti: 999 })).json<{ request: { requestId: string } }>();
+			const id = created.request.requestId;
+			await dispatch(`/api/requests/${id}/approve`, "POST", json(), "{}");
+			const issued = await dispatch(`/api/requests/${id}/issue`, "POST", json(), "{}");
+			expect(issued.status).toBe(409);
+			expect(await issued.json()).toMatchObject({ error: "INSUFFICIENT_STOCK" });
+			expect(col(requests[0], "STATUS")).toBe("DILULUSKAN");
+		});
+
+		it("requires a reason to reject and lets the requester cancel while pending", async () => {
+			const requests: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests });
+			const staffToken = await mintSessionToken(STAFF_EMAIL);
+			const a = (await (await create(staffToken)).json<{ request: { requestId: string } }>()).request.requestId;
+			const b = (await (await create(staffToken)).json<{ request: { requestId: string } }>()).request.requestId;
+			expect((await dispatch(`/api/requests/${a}/reject`, "POST", json(), "{}")).status).toBe(400);
+			expect((await dispatch(`/api/requests/${a}/reject`, "POST", json(), JSON.stringify({ catatan: "Tiada bajet" }))).status).toBe(200);
+			expect((await dispatch(`/api/requests/${b}/cancel`, "POST", json(staffToken), "{}")).status).toBe(200);
+			expect(requests.map((row) => col(row, "STATUS"))).toEqual(["DITOLAK", "DIBATALKAN"]);
+			expect((await dispatch(`/api/requests/${a}/approve`, "POST", json(), "{}")).status).toBe(409);
+		});
+
+		it("blocks ADMIN_STOR from approving their own request", async () => {
+			const requests: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser({ role: "ADMIN_STOR" })], requestRows: requests });
+			const id = (await (await create(TEST_SESSION_TOKEN)).json<{ request: { requestId: string } }>()).request.requestId;
+			const response = await dispatch(`/api/requests/${id}/approve`, "POST", json(), "{}");
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ error: "SELF_APPROVAL_NOT_ALLOWED" });
+		});
+
+		it("returns 404 for malformed or unknown request ids", async () => {
+			mockAuthenticatedFetch({ requestRows: [] });
+			expect((await dispatch("/api/requests/abc/approve", "POST", json(), "{}")).status).toBe(404);
+			expect((await dispatch(`/api/requests/REQ-${"A".repeat(24)}/approve`, "POST", json(), "{}")).status).toBe(404);
+			expect((await dispatch(`/api/requests/REQ-${"A".repeat(24)}/delete`, "POST", json(), "{}")).status).toBe(404);
 		});
 	});
 });

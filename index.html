@@ -127,7 +127,7 @@
           <article class="stat green"><div><span>NILAI STOK SEMASA</span><strong id="knownStockValue">—</strong><small>Berdasarkan stok semasa terhitung</small></div><i>💵</i></article>
           <article class="stat yellow"><div><span>STOK RENDAH</span><strong id="lowStockCount">—</strong><small>Item</small></div><i>⚠️</i></article>
           <article class="stat red"><div><span>STOK HABIS</span><strong id="outOfStockCount">—</strong><small>Item</small></div><i>❌</i></article>
-          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong class="inactive-value">Belum aktif</strong><small>Modul permohonan</small></div><i>📋</i></article>
+          <article class="stat purple"><div><span>PERMOHONAN MENUNGGU</span><strong id="requestPendingCount">—</strong><small>Menunggu kelulusan</small></div><i>📋</i></article>
           <article class="stat sky"><div><span>TRANSAKSI HARI INI</span><strong id="todayTransactionCount">—</strong><small>Transaksi SAH</small></div><i>↕️</i></article>
         </section>
 
@@ -170,10 +170,10 @@
           <div class="quick-row">
             <button class="quick quick-blue" id="quickBarangMasuk" type="button"><i>📥</i><span>BARANG<br>MASUK</span></button>
             <button class="quick quick-green" id="quickBarangKeluar" type="button"><i>📤</i><span>BARANG<br>KELUAR</span></button>
-            <button class="quick quick-yellow" type="button"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
-            <button class="quick quick-purple" type="button"><i>📊</i><span>LAPORAN</span></button>
-            <button class="quick quick-sky" type="button"><i>🔍</i><span>CARI ITEM</span></button>
-            <button class="quick quick-mint" type="button"><i>▦</i><span>IMBAS QR ITEM</span></button>
+            <button class="quick quick-yellow" type="button" data-go="#permohonan"><i>📋</i><span>PERMOHONAN<br>BARU</span></button>
+            <button class="quick quick-purple" type="button" data-go="#laporan"><i>📊</i><span>LAPORAN</span></button>
+            <button class="quick quick-sky" type="button" data-go="#carian"><i>🔍</i><span>CARI ITEM</span></button>
+            <button class="quick quick-mint" type="button" data-go="#carian" title="Imbas QR belum tersedia: guna Carian"><i>▦</i><span>IMBAS QR ITEM</span></button>
           </div>
         </section>
       </main>
@@ -536,6 +536,53 @@
             </table>
           </div>
           <div class="item-cards user-cards" id="userManagementCards"></div>
+        </section>
+      </main>
+
+      <main id="permohonan" class="page-view estor-page" hidden>
+        <section class="register-heading">
+          <div>
+            <p class="eyebrow">PERMOHONAN BARANG</p>
+            <h1>Permohonan</h1>
+            <p>Mohon barang dari stor. Pentadbir stor meluluskan, kemudian barang diserahkan dan direkod sebagai Barang Keluar secara automatik.</p>
+          </div>
+          <span class="register-icon" aria-hidden="true">📝</span>
+        </section>
+
+        <div class="data-state is-ready" id="requestState" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span id="requestStateMessage"></span>
+        </div>
+
+        <section class="estor-card wide" aria-labelledby="requestFormTitle">
+          <h2 id="requestFormTitle">Mohon barang</h2>
+          <form class="estor-form" id="requestForm">
+            <label>Cari item<input type="search" id="requestItemSearch" placeholder="Nama atau ID item"></label>
+            <label>Item<select id="requestItem" required><option value="">Pilih item</option></select></label>
+            <label>Kuantiti<input type="number" id="requestQuantity" min="1" step="any" required></label>
+            <label>Bahagian / unit<input type="text" id="requestUnit" maxlength="120" required placeholder="Contoh: Unit Ternakan"></label>
+            <label>Tujuan<input type="text" id="requestPurpose" maxlength="300" required placeholder="Contoh: Kegunaan kursus"></label>
+            <label>Catatan (pilihan)<input type="text" id="requestNote" maxlength="300" placeholder="Contoh: Perlu sebelum Isnin"></label>
+            <div class="estor-actions"><button type="submit" class="estor-button primary" id="requestSubmit">Hantar permohonan</button></div>
+          </form>
+        </section>
+
+        <section class="estor-card wide" aria-labelledby="requestListTitle">
+          <div class="result-bar estor-result-bar">
+            <h2 id="requestListTitle">Permohonan</h2>
+            <p id="requestSummary"></p>
+            <label class="estor-inline-filter">Status
+              <select id="requestStatusFilter">
+                <option value="">Semua</option><option>MENUNGGU</option><option>DILULUSKAN</option><option>DISERAHKAN</option><option>DITOLAK</option><option>DIBATALKAN</option>
+              </select>
+            </label>
+          </div>
+          <div class="estor-table-wrap">
+            <table class="estor-table request-table">
+              <thead><tr><th>Tarikh</th><th>Pemohon</th><th>Item &amp; tujuan</th><th class="num">Kuantiti</th><th>Status</th><th>Tindakan</th></tr></thead>
+              <tbody id="requestRows"><tr><td colspan="6" class="empty-state">Menunggu data permohonan…</td></tr></tbody>
+            </table>
+          </div>
         </section>
       </main>
 

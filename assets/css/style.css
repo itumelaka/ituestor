@@ -783,3 +783,12 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 }
 .estor-form input[type="checkbox"], .estor-check input { width: 18px; height: 18px; min-height: 0; padding: 0; flex: 0 0 auto; }
 .estor-check-inline { display: flex; flex-direction: row; gap: 8px; }
+.estor-table td small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.estor-result-bar { padding: 0 0 10px; border: 0; flex-wrap: wrap; }
+.estor-result-bar h2 { margin: 0; }
+.estor-inline-filter { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 900; }
+.estor-inline-filter select { min-height: 34px; padding: 4px 8px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; font: inherit; }
+.request-controls { flex-wrap: wrap; }
+.request-controls input { width: 110px; min-height: 34px; padding: 4px 8px; border: 1px solid #d9cbbb; border-radius: 10px; font: inherit; font-size: 12px; }
+.request-controls input[type="number"] { width: 70px; }
+.estor-form input:not([type="checkbox"]), .estor-form select, .estor-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
