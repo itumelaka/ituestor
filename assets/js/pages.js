@@ -370,7 +370,7 @@ let requestSubmitting = false;
 let requestAttemptKey = "";
 
 const REQUEST_ERRORS = {
-  REQUESTS_SHEET_MISSING: "Modul Permohonan belum diaktifkan: tab PERMOHONAN belum ada dalam Google Sheets. Hubungi pentadbir.",
+  REQUESTS_SHEET_MISSING: "Modul Permohonan belum diaktifkan: tab REQUESTS tiada atau header tidak lengkap. Hubungi pentadbir.",
   INSUFFICIENT_STOCK: "Stok semasa tidak mencukupi untuk diserahkan.",
   REQUEST_STATUS_CONFLICT: "Status permohonan telah berubah. Senarai dimuat semula.",
   SELF_APPROVAL_NOT_ALLOWED: "Anda tidak boleh meluluskan permohonan sendiri.",
@@ -411,8 +411,7 @@ function requestActions(request) {
   const id = escapeHtml(request.requestId);
   const parts = [];
   if (request.status === "MENUNGGU" && canApproveRequests() && (!mine || currentApplicationUser?.role === "SUPER_ADMIN")) {
-    parts.push(`<input type="number" min="1" step="any" max="${escapeHtml(request.kuantiti)}" value="${escapeHtml(request.kuantiti)}" data-request-qty aria-label="Kuantiti lulus">`,
-      `<input type="text" maxlength="300" placeholder="Catatan / sebab" data-request-note aria-label="Catatan">`,
+    parts.push(`<input type="text" maxlength="300" placeholder="Catatan / sebab" data-request-note aria-label="Catatan">`,
       `<button type="button" class="approve-user" data-request-action="approve" data-request-id="${id}">Lulus</button>`,
       `<button type="button" class="reject-user" data-request-action="reject" data-request-id="${id}">Tolak</button>`);
   }
@@ -420,7 +419,7 @@ function requestActions(request) {
     parts.push(`<button type="button" class="reject-user" data-request-action="cancel" data-request-id="${id}">Batal</button>`);
   }
   if (request.status === "DILULUSKAN" && canIssueRequests()) {
-    parts.push(`<button type="button" class="approve-user" data-request-action="issue" data-request-id="${id}">Serah barang</button>`);
+    parts.push(`<input type="text" maxlength="300" placeholder="Catatan penyerahan" data-request-note aria-label="Catatan penyerahan">`, `<button type="button" class="approve-user" data-request-action="issue" data-request-id="${id}">Serah barang</button>`);
   }
   if (request.transactionId) parts.push(`<small>${escapeHtml(request.transactionId)}</small>`);
   return parts.length ? `<div class="user-decision-controls request-controls">${parts.join("")}</div>` : "—";
@@ -438,10 +437,23 @@ function renderRequests() {
     <td>${escapeHtml(formatTransactionDate(request.timestamp))}<small>${escapeHtml(request.requestId)}</small></td>
     <td>${escapeHtml(request.pemohonNama || request.pemohonEmail)}<small>${escapeHtml(request.bahagian)}</small></td>
     <td><b>${escapeHtml(request.itemName)}</b><small>${escapeHtml(request.itemId)} · ${escapeHtml(request.tujuan)}</small></td>
-    <td class="num">${numberText(request.kuantiti)}${request.kuantitiLulus && request.kuantitiLulus !== request.kuantiti ? `<small>lulus ${numberText(request.kuantitiLulus)}</small>` : ""} ${escapeHtml(request.unit)}</td>
-    <td><b class="status-badge ${requestStatusClass(request.status)}">${escapeHtml(request.status)}</b>${request.catatanProses ? `<small>${escapeHtml(request.catatanProses)}</small>` : ""}</td>
+    <td class="num">${numberText(request.kuantiti)} ${escapeHtml(request.unit)}</td>
+    <td><b class="status-badge ${requestStatusClass(request.status)}">${escapeHtml(request.status)}</b>${request.diluluskanOleh ? `<small>oleh ${escapeHtml(request.diluluskanOleh)}</small>` : ""}${request.catatan ? `<small>${escapeHtml(request.catatan)}</small>` : ""}</td>
     <td>${requestActions(request)}</td></tr>`).join("") ||
     '<tr><td colspan="6" class="empty-state">Tiada permohonan.</td></tr>';
+}
+
+function updatePendingStat(pending) {
+  const target = pageElement("requestPendingCount");
+  if (target) target.textContent = pending === null ? "—" : numberText(pending);
+}
+
+async function loadPendingCount() {
+  if (!canIssueRequests()) return;
+  try {
+    const { response, data } = await apiRequest("/api/requests?status=MENUNGGU");
+    if (response.ok && data.success) updatePendingStat(data.pending);
+  } catch { /* Stat dashboard sahaja. */ }
 }
 
 async function loadRequests() {
@@ -454,6 +466,7 @@ async function loadRequests() {
     }
     loadedRequests = data.requests;
     requestsLoadedOnce = true;
+    updatePendingStat(data.scope === "all" ? data.pending : null);
     renderRequests();
     setPageState("request", "ready", "");
   } catch {
@@ -468,7 +481,8 @@ async function submitRequest(event) {
     itemId: pageElement("requestItem").value,
     kuantiti: Number(pageElement("requestQuantity").value),
     bahagian: pageElement("requestUnit").value.trim(),
-    tujuan: pageElement("requestPurpose").value.trim()
+    tujuan: pageElement("requestPurpose").value.trim(),
+    catatan: pageElement("requestNote").value.trim()
   };
   if (!payload.itemId || !(payload.kuantiti > 0) || !payload.bahagian || !payload.tujuan) {
     setPageState("request", "error", "Lengkapkan item, kuantiti, bahagian dan tujuan.");
@@ -505,7 +519,6 @@ async function handleRequestAction(event) {
   const action = button.dataset.requestAction;
   const row = button.closest("tr");
   const body = { catatan: row.querySelector("[data-request-note]")?.value.trim() || "" };
-  if (action === "approve") body.kuantitiLulus = Number(row.querySelector("[data-request-qty]")?.value || 0) || undefined;
   if (action === "reject" && body.catatan.length < 3) {
     setPageState("request", "error", "Isi sebab penolakan dalam ruangan catatan.");
     row.querySelector("[data-request-note]")?.focus();
@@ -575,7 +588,9 @@ function openFromRow(event) {
   pageElement(id).addEventListener("keydown", openFromRow);
 });
 
+let pendingCountRequested = false;
 document.addEventListener("estor:data", () => {
+  if (!pendingCountRequested) { pendingCountRequested = true; loadPendingCount(); }
   const hash = currentHash();
   if (hash === "#stok-semasa") renderStock();
   if (hash === "#carian") renderSearch();
@@ -589,5 +604,10 @@ searchInput.addEventListener("keydown", (event) => {
   pageElement("globalSearch").value = searchInput.value.trim();
   window.location.hash = "#carian";
 });
+
+document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => {
+  window.location.hash = button.dataset.go;
+  if (button.dataset.go === "#carian") setTimeout(() => pageElement("globalSearch").focus(), 50);
+}));
 
 showView(window.location.hash);

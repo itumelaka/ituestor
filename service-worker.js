@@ -1,4 +1,4 @@
-const CACHE_NAME = "ituestor-shell-v11";
+const CACHE_NAME = "ituestor-shell-v11b";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

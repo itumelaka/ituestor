@@ -2244,16 +2244,16 @@ async function updateUserRoute(request: Request, env: Env, userIdInput: string):
 /* ---------- Permohonan barang ---------- */
 
 const REQUEST_HEADERS = [
-	"REQUEST_ID", "TIMESTAMP", "PEMOHON_EMAIL", "PEMOHON_NAMA", "BAHAGIAN", "TUJUAN",
-	"ITEM_ID", "KUANTITI", "STATUS", "KUANTITI_LULUS", "DIPROSES_OLEH", "DIPROSES_PADA",
-	"CATATAN_PROSES", "TRANSACTION_ID", "UPDATED_AT",
+	"REQUEST_ID", "REQUESTED_AT", "REQUESTED_BY_EMAIL", "REQUESTED_BY_NAME", "ITEM_ID", "KUANTITI",
+	"BAHAGIAN", "TUJUAN", "CATATAN", "STATUS", "APPROVED_BY_EMAIL", "APPROVED_BY_NAME", "APPROVED_AT",
+	"FULFILLED_BY_EMAIL", "FULFILLED_BY_NAME", "FULFILLED_AT", "TRANSACTION_ID", "UPDATED_AT",
 ];
 const REQUEST_APPROVER_ROLES = new Set(["SUPER_ADMIN", "ADMIN_STOR"]);
 const REQUEST_ISSUER_ROLES = new Set(["SUPER_ADMIN", "ADMIN_STOR", "PEMBANTU_STOR"]);
 const REQUEST_ACTIONS = new Set(["approve", "reject", "issue", "cancel"]);
 
 function requestsSheet(env: Env): string {
-	return env.REQUESTS_SHEET || "PERMOHONAN";
+	return env.REQUESTS_SHEET || "REQUESTS";
 }
 
 async function getRequestsData(env: Env, googleAccessToken: string): Promise<SheetsValuesResponse> {
@@ -2261,11 +2261,11 @@ async function getRequestsData(env: Env, googleAccessToken: string): Promise<She
 	try {
 		data = await getSheetValues(env, requestsSheet(env), googleAccessToken);
 	} catch {
-		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab PERMOHONAN belum disediakan dalam Google Sheets.");
+		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab REQUESTS belum disediakan atau header tidak lengkap dalam Google Sheets.");
 	}
 	const headers = sheetHeaders(data);
 	if (REQUEST_HEADERS.some((header) => !headers.includes(header))) {
-		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab PERMOHONAN belum disediakan dalam Google Sheets.");
+		throw new ApiError(503, "REQUESTS_SHEET_MISSING", "Tab REQUESTS belum disediakan atau header tidak lengkap dalam Google Sheets.");
 	}
 	return data;
 }
@@ -2273,20 +2273,22 @@ async function getRequestsData(env: Env, googleAccessToken: string): Promise<She
 function publicRequest(record: Record<string, string>, item?: Record<string, string>) {
 	return {
 		requestId: record.REQUEST_ID ?? "",
-		timestamp: record.TIMESTAMP ?? "",
-		pemohonEmail: normalizeEmail(record.PEMOHON_EMAIL),
-		pemohonNama: record.PEMOHON_NAMA ?? "",
+		timestamp: record.REQUESTED_AT ?? "",
+		pemohonEmail: normalizeEmail(record.REQUESTED_BY_EMAIL),
+		pemohonNama: record.REQUESTED_BY_NAME ?? "",
 		bahagian: record.BAHAGIAN ?? "",
 		tujuan: record.TUJUAN ?? "",
 		itemId: record.ITEM_ID ?? "",
 		itemName: item?.NAMA_ITEM || item?.NAMA_ITEM_ASAL || "Item tidak tersedia",
 		unit: item?.UNIT || "",
 		kuantiti: safeTransactionNumber(record.KUANTITI),
-		kuantitiLulus: safeTransactionNumber(record.KUANTITI_LULUS),
+
 		status: String(record.STATUS ?? "").trim().toUpperCase(),
-		diprosesOleh: record.DIPROSES_OLEH ?? "",
-		diprosesPada: record.DIPROSES_PADA ?? "",
-		catatanProses: record.CATATAN_PROSES ?? "",
+		diluluskanOleh: record.APPROVED_BY_NAME || record.APPROVED_BY_EMAIL || "",
+		diluluskanPada: record.APPROVED_AT ?? "",
+		diserahkanOleh: record.FULFILLED_BY_NAME || record.FULFILLED_BY_EMAIL || "",
+		diserahkanPada: record.FULFILLED_AT ?? "",
+		catatan: record.CATATAN ?? "",
 		transactionId: record.TRANSACTION_ID ?? "",
 		updatedAt: record.UPDATED_AT ?? "",
 	};
@@ -2302,6 +2304,7 @@ function validateNewRequest(value: unknown) {
 		kuantiti: requiredNumber(body.kuantiti, "Kuantiti", false, 1_000_000),
 		bahagian: requiredText(body.bahagian, "Bahagian", 120),
 		tujuan: requiredText(body.tujuan, "Tujuan", 300),
+		catatan: requiredText(body.catatan, "Catatan", 300, true),
 	};
 }
 
@@ -2342,7 +2345,7 @@ async function requestListRoute(request: Request, env: Env, url: URL): Promise<R
 	const seeAll = REQUEST_ISSUER_ROLES.has(authorization.user.role) && url.searchParams.get("mine") !== "1";
 	const status = String(url.searchParams.get("status") ?? "").trim().toUpperCase();
 	const requests = rowsToRecords(requestsData)
-		.filter((record) => seeAll || normalizeEmail(record.PEMOHON_EMAIL) === authorization.user.email)
+		.filter((record) => String(record.REQUEST_ID ?? "").trim() && (seeAll || normalizeEmail(record.REQUESTED_BY_EMAIL) === authorization.user.email))
 		.map((record) => publicRequest(record, itemMap.get(record.ITEM_ID)))
 		.filter((item) => !status || item.status === status)
 		.sort((left, right) => transactionDateValue(right.timestamp) - transactionDateValue(left.timestamp));
@@ -2367,7 +2370,7 @@ async function createRequestRoute(request: Request, env: Env): Promise<Response>
 	const existing = rowsToRecords(requestsData).find((record) => record.REQUEST_ID === requestId);
 	const item = rowsToRecords(itemsData).find((candidate) => String(candidate.ITEM_ID ?? "").trim() === payload.itemId);
 	if (existing) {
-		if (normalizeEmail(existing.PEMOHON_EMAIL) !== authorization.user.email || existing.ITEM_ID !== payload.itemId ||
+		if (normalizeEmail(existing.REQUESTED_BY_EMAIL) !== authorization.user.email || existing.ITEM_ID !== payload.itemId ||
 			sheetNumber(existing.KUANTITI) !== payload.kuantiti) {
 			throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci idempotensi telah digunakan untuk permintaan lain.");
 		}
@@ -2380,18 +2383,15 @@ async function createRequestRoute(request: Request, env: Env): Promise<Response>
 	const timestamp = malaysiaTimestamp();
 	const record: Record<string, string | number> = {
 		REQUEST_ID: requestId,
-		TIMESTAMP: timestamp,
-		PEMOHON_EMAIL: authorization.user.email,
-		PEMOHON_NAMA: authorization.user.nama || authorization.user.email,
-		BAHAGIAN: payload.bahagian,
-		TUJUAN: payload.tujuan,
+		REQUESTED_AT: timestamp,
+		REQUESTED_BY_EMAIL: authorization.user.email,
+		REQUESTED_BY_NAME: authorization.user.nama || authorization.user.email,
 		ITEM_ID: payload.itemId,
 		KUANTITI: payload.kuantiti,
+		BAHAGIAN: payload.bahagian,
+		TUJUAN: payload.tujuan,
+		CATATAN: payload.catatan,
 		STATUS: "MENUNGGU",
-		KUANTITI_LULUS: "",
-		DIPROSES_OLEH: "",
-		DIPROSES_PADA: "",
-		CATATAN_PROSES: "",
 		TRANSACTION_ID: "",
 		UPDATED_AT: timestamp,
 	};
@@ -2440,7 +2440,7 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	const before = { ...record };
 	const current = String(record.STATUS ?? "").trim().toUpperCase();
 	const requested = sheetNumber(record.KUANTITI) ?? 0;
-	const isOwner = normalizeEmail(record.PEMOHON_EMAIL) === authorization.user.email;
+	const isOwner = normalizeEmail(record.REQUESTED_BY_EMAIL) === authorization.user.email;
 
 	const transitions: Record<string, { from: string; to: string }> = {
 		approve: { from: "MENUNGGU", to: "DILULUSKAN" },
@@ -2465,26 +2465,24 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	const now = malaysiaTimestamp();
 	const rowNumber = index + 2;
 	const updates: Record<string, string> = { STATUS: transition.to, UPDATED_AT: now };
-	if (action === "approve") {
-		const approved = input.kuantitiLulus === undefined || input.kuantitiLulus === ""
-			? requested
-			: requiredNumber(input.kuantitiLulus, "Kuantiti lulus", false, 1_000_000);
-		if (approved > requested) {
-			throw new ApiError(400, "VALIDATION_ERROR", "Kuantiti lulus tidak boleh melebihi kuantiti dipohon.");
-		}
-		updates.KUANTITI_LULUS = String(approved);
+	if (action === "approve" || action === "reject") {
+		updates.APPROVED_BY_EMAIL = authorization.user.email;
+		updates.APPROVED_BY_NAME = authorization.user.nama || authorization.user.email;
+		updates.APPROVED_AT = now;
 	}
-	if (action !== "issue") {
-		updates.DIPROSES_OLEH = authorization.user.email;
-		updates.DIPROSES_PADA = now;
-		if (catatan) updates.CATATAN_PROSES = catatan;
+	if (catatan) {
+		const label = { approve: "Lulus", reject: "Ditolak", issue: "Serah", cancel: "Batal" }[action];
+		updates.CATATAN = [String(record.CATATAN ?? "").trim(), `${label}: ${catatan}`].filter(Boolean).join(" | ").slice(0, 1000);
 	}
 	if (action === "issue") {
-		const quantity = sheetNumber(record.KUANTITI_LULUS) ?? requested;
+		updates.FULFILLED_BY_EMAIL = authorization.user.email;
+		updates.FULFILLED_BY_NAME = authorization.user.nama || authorization.user.email;
+		updates.FULFILLED_AT = now;
+		const quantity = requested;
 		const { result } = await recordOutgoingTransaction(env, authorization, {
 			itemId: String(record.ITEM_ID ?? "").trim(),
 			kuantiti: quantity,
-			pihakTerlibat: record.PEMOHON_NAMA || record.PEMOHON_EMAIL || "Pemohon",
+			pihakTerlibat: record.REQUESTED_BY_NAME || record.REQUESTED_BY_EMAIL || "Pemohon",
 			bahagian: record.BAHAGIAN || "-",
 			tujuan: record.TUJUAN || "Permohonan",
 			catatan: [`Permohonan ${requestId}`, catatan].filter(Boolean).join(" · "),
