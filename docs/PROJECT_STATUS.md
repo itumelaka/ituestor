@@ -17,7 +17,7 @@ Sistem belum dilepaskan secara rasmi kepada pegawai stor. Empat tab kategori leg
 | Repositori | <https://github.com/itumelaka/ituestor> |
 | Frontend | <https://itumelaka.github.io/ituestor/> |
 | Worker API | <https://ituestor-api.itumelaka.workers.dev> |
-| Version ID Worker | `4465e0f1-4687-4e48-82a2-2e710e5b6dfc` |
+| Version ID Worker | `cdeeb92f-…` aktif (disahkan 12 Disember 2026; ID penuh di Cloudflare) |
 | Log masuk | Google Identity Services terus ke Worker (Supabase tidak lagi digunakan) |
 | Persekitaran Worker | `production` |
 | Jumlah item produksi | 130 |
@@ -114,6 +114,23 @@ Selepas pembatalan, stok Bateri D kembali kepada 0, nilai kembali kepada RM0.00,
 1. ITU eSTOR menjadi sistem operasi tunggal.
 2. Tab legasi menjadi rujukan baca sahaja/arkib.
 3. Kemasukan berganda antara tab legasi dan eSTOR tidak dibenarkan.
+
+## Semakan 12 Disember 2026
+
+Semakan baca sahaja; tiada data ditulis, tiada deploy dan tiada perubahan pada Sheet atau GAS rasmi.
+
+| Perkara | Keputusan |
+|---|---|
+| Worker `ituestor-api` aktif | `cdeeb92f-…`, deploy 9 Dis 2026 04:58 UTC, trafik 100%. Deploy dibuat selepas merge PR #8 (04:53 UTC), commit kod terakhir. |
+| GitHub Pages | Termuat dan berfungsi; sepadan dengan `main` menurut semakan berasingan (`service-worker.js` `ituestor-shell-v12`). |
+| Log masuk Google | Berjaya (`SUPER_ADMIN`); status API "Berjalan (production)". |
+| Halaman dibuka | Dashboard, Stok Semasa, Laporan, Tetapan, Log Audit. |
+| Data dashboard | 130 item, nilai stok RM 2,334.40, 80 item `HABIS`, 0 permohonan menunggu, 0 transaksi sah. |
+| Spreadsheet `STOK BARANG ITU` | `STOK_AWAL` dalam `MASTER_ITEM` sepadan dengan `BAKI` tab legasi pada sampel yang disemak. `TRANSACTIONS` hanya ada satu baris ujian 3 Ogos berstatus `DIBATALKAN`. |
+
+Tidak disahkan: ujian smoke yang menulis data (Barang Masuk/Keluar, Permohonan, gantung pengguna), perbandingan kandungan kod yang dideploy dengan `main`, dan ralat konsol "gagal ambil skrip" pada muat laman (tiada kesan fungsi dilihat).
+
+Nota: repo tempatan di komputer pembangun ketinggalan 12 commit di belakang `origin/main` pada tarikh ini. Jalankan `git pull` sebelum sebarang deploy daripada folder tersebut.
 
 ## Status modul (Disember 2026)
 
