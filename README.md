@@ -7,13 +7,13 @@ ITU eSTOR ialah sistem pengurusan stok dan bekalan Institut Teknologi Unggas. Fr
 - Frontend: <https://itumelaka.github.io/ituestor/>
 - API Worker: <https://ituestor-api.itumelaka.workers.dev>
 - Repositori: <https://github.com/itumelaka/ituestor>
-- Version ID Worker semasa: **perlu disahkan di Cloudflare** (dokumen lama mencatat `4465e0f1-…` dan `a104cb10-…`)
+- Version ID Worker aktif: `cdeeb92f-…` (disahkan di Cloudflare pada 12 Disember 2026; deploy 9 Disember 2026, 04:58 UTC, trafik 100%). Rujuk Cloudflare untuk ID penuh. Versi lama `4465e0f1-…` dan `a104cb10-…` bukan lagi yang aktif.
 
 > **Status disahkan — 3 Ogos 2026:** Daftar Item Baharu, Barang Masuk, pengiraan stok semasa, pintasan Tambah Stok, sejarah transaksi dan pembatalan transaksi telah aktif di produksi. Jumlah item produksi ialah 130.
 
 > **Diterbitkan — 7 September 2026:** Barang Keluar, sunting/status item, serta permohonan akses automatik dan kelulusan pengguna oleh `SUPER_ADMIN` telah siap dan lulus ujian. Cloudflare Worker production telah dideploy, relay Google Apps Script menghantar e-mel kelulusan melalui `itumelaka@gmail.com`, dan Google OAuth kini `In production` untuk pengguna External.
 
-> **Status kod — Disember 2026:** Barang Keluar, sunting/nyahaktif item, Permohonan barang (tab `REQUESTS`), Log Audit, Tetapan, Stok Semasa, Carian dan Laporan (CSV + cetak) telah ada dalam `main`. Ujian Worker: **170/170 lulus** (mock). Status deployment production perlu disahkan semula. Go-live rasmi belum dibuat; ikut [GO_LIVE.md](docs/GO_LIVE.md).
+> **Status kod — Disember 2026:** Barang Keluar, sunting/nyahaktif item, Permohonan barang (tab `REQUESTS`), Log Audit, Tetapan, Stok Semasa, Carian dan Laporan (CSV + cetak) telah ada dalam `main`. Ujian Worker: **170/170 lulus** (mock). Deployment production disahkan pada 12 Disember 2026 (lihat [PROJECT_STATUS.md](docs/PROJECT_STATUS.md)). Go-live rasmi belum dibuat; ikut [GO_LIVE.md](docs/GO_LIVE.md).
 
 ## Seni bina semasa
 
@@ -102,7 +102,7 @@ Sebelum go-live, kemas kini legasi perlu dihentikan sementara untuk rekonsiliasi
 
 ## Batasan dan kerja seterusnya
 
-- Status deployment Worker dan GitHub Pages perlu disahkan sepadan dengan `main`.
+- Deployment disahkan 12 Disember 2026: Worker aktif `cdeeb92f-…` (deploy selepas commit kod terakhir, PR #8) dan GitHub Pages sepadan dengan `main`. Pengesahan ini berdasarkan masa deploy dan semakan antara muka, bukan perbandingan kandungan kod.
 - Ujian smoke produksi dan rekonsiliasi akhir ikut [GO_LIVE.md](docs/GO_LIVE.md).
 - Penulisan status transaksi dan append audit di Google Sheets tidak atomik. Pemulihan retry telah dilaksanakan, tetapi penulisan pertama yang benar-benar serentak masih mempunyai tetingkap perlumbaan kecil; penguncian kuat pada masa hadapan mungkin memerlukan Durable Objects atau D1.
 
