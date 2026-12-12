@@ -7,11 +7,13 @@ ITU eSTOR ialah sistem pengurusan stok dan bekalan Institut Teknologi Unggas. Fr
 - Frontend: <https://itumelaka.github.io/ituestor/>
 - API Worker: <https://ituestor-api.itumelaka.workers.dev>
 - Repositori: <https://github.com/itumelaka/ituestor>
-- Version ID Worker semasa: `4465e0f1-4687-4e48-82a2-2e710e5b6dfc`
+- Version ID Worker semasa: **perlu disahkan di Cloudflare** (dokumen lama mencatat `4465e0f1-…` dan `a104cb10-…`)
 
 > **Status disahkan — 3 Ogos 2026:** Daftar Item Baharu, Barang Masuk, pengiraan stok semasa, pintasan Tambah Stok, sejarah transaksi dan pembatalan transaksi telah aktif di produksi. Jumlah item produksi ialah 130.
 
-> **Diterbitkan — 7 September 2026:** Barang Keluar, sunting/status item, serta permohonan akses automatik dan kelulusan pengguna oleh `SUPER_ADMIN` telah siap dan lulus 126 ujian. Cloudflare Worker production telah dideploy, relay Google Apps Script menghantar e-mel kelulusan melalui `itumelaka@gmail.com`, dan Google OAuth kini `In production` untuk pengguna External.
+> **Diterbitkan — 7 September 2026:** Barang Keluar, sunting/status item, serta permohonan akses automatik dan kelulusan pengguna oleh `SUPER_ADMIN` telah siap dan lulus ujian. Cloudflare Worker production telah dideploy, relay Google Apps Script menghantar e-mel kelulusan melalui `itumelaka@gmail.com`, dan Google OAuth kini `In production` untuk pengguna External.
+
+> **Status kod — Disember 2026:** Barang Keluar, sunting/nyahaktif item, Permohonan barang (tab `REQUESTS`), Log Audit, Tetapan, Stok Semasa, Carian dan Laporan (CSV + cetak) telah ada dalam `main`. Ujian Worker: **170/170 lulus** (mock). Status deployment production perlu disahkan semula. Go-live rasmi belum dibuat; ikut [GO_LIVE.md](docs/GO_LIVE.md).
 
 ## Seni bina semasa
 
@@ -55,19 +57,32 @@ Fungsi produksi yang lengkap:
 - Pembatalan tanpa pemadaman fizikal; hanya `STATUS` ditukar kepada `DIBATALKAN` dan audit `CANCEL` ditambah.
 - Dashboard dan daftar item dimuat semula selepas transaksi atau pembatalan disahkan oleh Worker.
 
-Ujian Worker terakhir: **82/82 lulus**. Suite Barang Masuk ringkas sebelumnya: **68/68 lulus**.
+Ujian Worker semasa: **170/170 lulus** (mock Google; tiada penulisan produksi).
 
 ## Endpoint aktif
 
 | Kaedah | Laluan | Akses |
 |---|---|---|
 | `GET` | `/health` | Awam |
-| `GET` | `/api/me` | Semua pengguna `AKTIF` dengan peranan sah |
-| `GET` | `/api/items` | Semua empat peranan sah |
+| `POST` | `/auth/google` | Awam (Google ID token) |
+| `GET` | `/api/me` | Semua peranan sah |
+| `POST` | `/api/sessions/revoke` | Semua peranan sah |
+| `GET` | `/api/items` | Semua peranan sah |
 | `POST` | `/api/items` | `SUPER_ADMIN`, `ADMIN_STOR` |
+| `PATCH` | `/api/items/:itemId` | `SUPER_ADMIN`, `ADMIN_STOR` |
+| `POST` | `/api/items/:itemId/status` | `SUPER_ADMIN`, `ADMIN_STOR` |
 | `POST` | `/api/transactions/in` | `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR` |
-| `GET` | `/api/transactions` | Semua empat peranan sah |
+| `POST` | `/api/transactions/out` | `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR` |
+| `GET` | `/api/transactions` | Semua peranan sah |
 | `POST` | `/api/transactions/:transactionId/cancel` | `SUPER_ADMIN`, `ADMIN_STOR` |
+| `GET` / `POST` | `/api/requests` | Semua peranan sah (`VIEWER` lihat permohonan sendiri) |
+| `POST` | `/api/requests/:id/approve` / `reject` | `SUPER_ADMIN`, `ADMIN_STOR` (bukan permohonan sendiri) |
+| `POST` | `/api/requests/:id/issue` | `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR` |
+| `POST` | `/api/requests/:id/cancel` | Pemohon sahaja |
+| `GET` | `/api/audit` | `SUPER_ADMIN`, `ADMIN_STOR` |
+| `GET` | `/api/users` | `SUPER_ADMIN` |
+| `POST` | `/api/users/:userId/approve` / `reject` | `SUPER_ADMIN` |
+| `PATCH` | `/api/users/:userId` | `SUPER_ADMIN` |
 
 Kontrak lengkap: [Dokumentasi API](docs/API.md).
 
@@ -87,12 +102,9 @@ Sebelum go-live, kemas kini legasi perlu dihentikan sementara untuk rekonsiliasi
 
 ## Batasan dan kerja seterusnya
 
-- Barang Keluar belum aktif.
-- Permohonan, kelulusan dan penyerahan belum aktif.
-- Sunting metadata atau pengaktifan semula item belum aktif.
-- UI paparan audit, tetapan dan laporan belum aktif.
+- Status deployment Worker dan GitHub Pages perlu disahkan sepadan dengan `main`.
+- Ujian smoke produksi dan rekonsiliasi akhir ikut [GO_LIVE.md](docs/GO_LIVE.md).
 - Penulisan status transaksi dan append audit di Google Sheets tidak atomik. Pemulihan retry telah dilaksanakan, tetapi penulisan pertama yang benar-benar serentak masih mempunyai tetingkap perlumbaan kecil; penguncian kuat pada masa hadapan mungkin memerlukan Durable Objects atau D1.
-- Rekonsiliasi akhir dan prosedur go-live rasmi masih perlu dilengkapkan.
 
 ## Pembangunan setempat
 
@@ -111,3 +123,4 @@ npm run dev
 - [Dokumentasi API](docs/API.md)
 - [Model data](docs/DATA_MODEL.md)
 - [Pemetaan spreadsheet dan migrasi](docs/SPREADSHEET_MAPPING.md)
+- [Prosedur go-live](docs/GO_LIVE.md)
