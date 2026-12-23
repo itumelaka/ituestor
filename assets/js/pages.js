@@ -418,7 +418,7 @@ function requestActions(request) {
       `<button type="button" class="approve-user" data-request-action="approve" data-request-id="${id}">Lulus</button>`,
       `<button type="button" class="reject-user" data-request-action="reject" data-request-id="${id}">Tolak</button>`);
   }
-  if (request.status === "MENUNGGU" && mine) {
+  if ((request.status === "MENUNGGU" && mine) || (request.status === "DILULUSKAN" && (mine || canApproveRequests()))) {
     parts.push(`<button type="button" class="reject-user" data-request-action="cancel" data-request-id="${id}">Batal</button>`);
   }
   if (request.status === "DILULUSKAN" && canIssueRequests()) {

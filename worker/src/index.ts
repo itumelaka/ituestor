@@ -1607,8 +1607,8 @@ function aggregateStockMovements(
 		const itemId = String(record.ITEM_ID ?? "").trim();
 		if (!itemId || !knownItemIds.has(itemId)) continue;
 
-		const quantity = Number(String(record.KUANTITI ?? "").trim());
-		if (!Number.isFinite(quantity) || quantity <= 0) continue;
+		const quantity = sheetNumber(record.KUANTITI);
+		if (quantity === null || quantity <= 0) continue;
 
 		const type = String(record.JENIS ?? "").trim().toUpperCase();
 		const positive = POSITIVE_TRANSACTION_TYPES.has(type);
@@ -1643,8 +1643,8 @@ function mapInventoryItems(
 				.replace(/,/g, "")
 				.trim(),
 		);
-		const stokAwal = Number(record.STOK_AWAL || 0);
-		const stokMinimum = Number(record.STOK_MINIMUM || 0);
+		const stokAwal = sheetNumber(record.STOK_AWAL) ?? 0;
+		const stokMinimum = sheetNumber(record.STOK_MINIMUM) ?? 0;
 		const movement = movements.get(itemId) ?? { jumlahMasuk: 0, jumlahKeluar: 0 };
 		const stokSemasa = roundDecimal(stokAwal + movement.jumlahMasuk - movement.jumlahKeluar);
 		const nilaiStokSemasa = roundMoney(stokSemasa * kosSeunit);
@@ -1916,9 +1916,10 @@ async function cancelTransactionRoute(
 	}
 	const transactionId = normalizedTransactionId(transactionIdInput);
 	const reason = cancellationReason(await readJsonBody(request));
-	const [transactionsData, auditData] = await Promise.all([
+	const [transactionsData, auditData, itemsData] = await Promise.all([
 		getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken),
 		getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken),
+		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
 	]);
 	const headers = sheetHeaders(transactionsData);
 	const records = rowsToRecords(transactionsData);
@@ -1960,6 +1961,25 @@ async function cancelTransactionRoute(
 	}
 	if (existingAudit) {
 		throw new ApiError(409, "CANCELLATION_CONFLICT", "Rekod pembatalan bercanggah dengan status transaksi.");
+	}
+
+	// Barang yang sudah dikeluarkan tidak boleh "hilang" dari Barang Masuk: baki akan jadi negatif.
+	if (POSITIVE_TRANSACTION_TYPES.has(String(record.JENIS ?? "").trim().toUpperCase())) {
+		const item = rowsToRecords(itemsData).find(
+			(candidate) => String(candidate.ITEM_ID ?? "").trim() === String(record.ITEM_ID ?? "").trim(),
+		);
+		if (item) {
+			const stokSemasa = currentStockForItem(item, transactionsData);
+			const kuantitiBatal = sheetNumber(record.KUANTITI) ?? 0;
+			if (kuantitiBatal > 0 && roundDecimal(stokSemasa - kuantitiBatal) < 0) {
+				throw new ApiError(
+					409,
+					"INSUFFICIENT_STOCK",
+					"Tidak boleh dibatalkan: sebahagian stok ini telah dikeluarkan. Batalkan Barang Keluar berkaitan dahulu.",
+					{ stokSemasa, kuantitiBatal },
+				);
+			}
+		}
 	}
 
 	const statusColumn = headers.indexOf("STATUS");
@@ -2442,11 +2462,11 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	const requested = sheetNumber(record.KUANTITI) ?? 0;
 	const isOwner = normalizeEmail(record.REQUESTED_BY_EMAIL) === authorization.user.email;
 
-	const transitions: Record<string, { from: string; to: string }> = {
-		approve: { from: "MENUNGGU", to: "DILULUSKAN" },
-		reject: { from: "MENUNGGU", to: "DITOLAK" },
-		issue: { from: "DILULUSKAN", to: "DISERAHKAN" },
-		cancel: { from: "MENUNGGU", to: "DIBATALKAN" },
+	const transitions: Record<string, { from: string[]; to: string }> = {
+		approve: { from: ["MENUNGGU"], to: "DILULUSKAN" },
+		reject: { from: ["MENUNGGU"], to: "DITOLAK" },
+		issue: { from: ["DILULUSKAN"], to: "DISERAHKAN" },
+		cancel: { from: ["MENUNGGU", "DILULUSKAN"], to: "DIBATALKAN" },
 	};
 	const transition = transitions[action];
 	if (action === "cancel" && !isOwner && !REQUEST_APPROVER_ROLES.has(role)) {
@@ -2458,8 +2478,19 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	if (current === transition.to) {
 		return Response.json({ success: true, replayed: true, request: publicRequest(record) });
 	}
-	if (current !== transition.from) {
+	if (!transition.from.includes(current)) {
 		throw new ApiError(409, "REQUEST_STATUS_CONFLICT", "Status permohonan telah berubah.", { status: current });
+	}
+
+	if (action === "cancel" && current === "DILULUSKAN") {
+		// Penyerahan mungkin sudah merekod Barang Keluar tetapi gagal mengemas kini permohonan.
+		const issuedId = await stableId("TXN", `request-issue:${requestId}`);
+		const transactionsData = await getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken);
+		const issued = rowsToRecords(transactionsData).some((transaction) =>
+			transaction.TRANSACTION_ID === issuedId && String(transaction.STATUS ?? "").trim().toUpperCase() === "SAH");
+		if (issued) {
+			throw new ApiError(409, "REQUEST_STATUS_CONFLICT", "Barang untuk permohonan ini telah dikeluarkan.", { status: current });
+		}
 	}
 
 	const now = malaysiaTimestamp();
