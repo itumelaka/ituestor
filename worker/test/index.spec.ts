@@ -2547,6 +2547,31 @@ describe("ITU eSTOR Worker", () => {
 		expect(fetchMock.mock.calls.some(([input, init]) => String(input).includes("MASTER_ITEM") && ["POST", "PUT", "DELETE"].includes(String(init?.method)))).toBe(false);
 	});
 
+	it("refuses to cancel a MASUK whose stock was already issued, but allows it when enough remains", async () => {
+		const audits: string[][] = [];
+		const transactions = [
+			transactionRow({ TRANSACTION_ID: "TXN-IN", KUANTITI: 10 }),
+			transactionRow({ TRANSACTION_ID: "TXN-OUT", JENIS: "KELUAR", KUANTITI: 20 }),
+		];
+		mockAuthenticatedFetch({ inventoryRows: inventoryRows(1), transactionRows: transactions, auditRows: audits });
+		const status = TRANSACTION_HEADERS.indexOf("STATUS");
+		const refused = await dispatch("/api/transactions/TXN-IN/cancel", "POST", cancellationHeaders(), cancellationBody());
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({ error: "INSUFFICIENT_STOCK", stokSemasa: 2, kuantitiBatal: 10 });
+		expect(transactions[0][status]).toBe("SAH");
+		expect(audits).toHaveLength(0);
+		expect((await dispatch("/api/transactions/TXN-OUT/cancel", "POST", cancellationHeaders(), cancellationBody())).status).toBe(200);
+		expect((await dispatch("/api/transactions/TXN-IN/cancel", "POST", cancellationHeaders(), cancellationBody())).status).toBe(200);
+	});
+
+	it("counts quantities shown with a thousand separator", async () => {
+		const rows = inventoryRows(1);
+		rows[0][ITEM_HEADERS.indexOf("STOK_AWAL")] = "1,200";
+		mockAuthenticatedFetch({ inventoryRows: rows, transactionRows: [transactionRow({ KUANTITI: "1,000" })] });
+		const body = await (await dispatch("/api/items", "GET", bearerHeaders())).json<{ items: Array<{ stokSemasa: number }> }>();
+		expect(body.items[0].stokSemasa).toBe(2200);
+	});
+
 	it("excludes cancelled transactions from the dashboard today summary", async () => {
 		const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 		mockAuthenticatedFetch({ transactionRows: [
@@ -3000,6 +3025,24 @@ describe("ITU eSTOR Worker", () => {
 			expect((await dispatch(`/api/requests/${b}/cancel`, "POST", json(staffToken), "{}")).status).toBe(200);
 			expect(requests.map((row) => col(row, "STATUS"))).toEqual(["DITOLAK", "DIBATALKAN"]);
 			expect((await dispatch(`/api/requests/${a}/approve`, "POST", json(), "{}")).status).toBe(409);
+		});
+
+		it("lets an approved request be cancelled, unless its goods were already issued", async () => {
+			const requests: string[][] = [];
+			const transactions: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), staff()], requestRows: requests, transactionRows: transactions });
+			const staffToken = await mintSessionToken(STAFF_EMAIL);
+			const a = (await (await create(staffToken, { kuantiti: 999 })).json<{ request: { requestId: string } }>()).request.requestId;
+			await dispatch(`/api/requests/${a}/approve`, "POST", json(), "{}");
+			expect((await dispatch(`/api/requests/${a}/cancel`, "POST", json(staffToken), "{}")).status).toBe(200);
+			expect(col(requests[0], "STATUS")).toBe("DIBATALKAN");
+
+			const b = (await (await create(staffToken)).json<{ request: { requestId: string } }>()).request.requestId;
+			await dispatch(`/api/requests/${b}/approve`, "POST", json(), "{}");
+			await dispatch(`/api/requests/${b}/issue`, "POST", json(), "{}");
+			requests[1][REQUEST_HEADERS.indexOf("STATUS")] = "DILULUSKAN";
+			expect((await dispatch(`/api/requests/${b}/cancel`, "POST", json(), "{}")).status).toBe(409);
+			expect(col(requests[1], "STATUS")).toBe("DILULUSKAN");
 		});
 
 		it("blocks ADMIN_STOR from approving their own request", async () => {

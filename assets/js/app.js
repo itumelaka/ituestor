@@ -543,6 +543,7 @@ function cancellationErrorMessage(status, code) {
     ROLE_NOT_ALLOWED: "Peranan anda tidak dibenarkan membatalkan transaksi.",
     TRANSACTION_NOT_FOUND: "Transaksi tidak ditemui.",
     TRANSACTION_ALREADY_CANCELLED: "Transaksi ini telah dibatalkan oleh permintaan terdahulu.",
+    INSUFFICIENT_STOCK: "Tidak boleh dibatalkan: sebahagian stok ini telah dikeluarkan. Batalkan Barang Keluar berkaitan dahulu.",
     TRANSACTION_NOT_CANCELLABLE: "Status transaksi ini tidak boleh dibatalkan.",
     CANCELLATION_CONFLICT: "Transaksi berubah ketika pembatalan diproses. Muat semula dan semak statusnya.",
     VALIDATION_ERROR: "Masukkan sebab pembatalan sekurang-kurangnya 5 aksara.",
