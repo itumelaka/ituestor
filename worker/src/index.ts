@@ -1748,6 +1748,9 @@ async function transactionListRoute(
 	url: URL,
 ): Promise<Response> {
 	const authorization = await authorizeRequest(request, env);
+	if (!WRITE_ROLES.has(authorization.user.role)) {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Peranan pengguna tidak dibenarkan melihat transaksi.");
+	}
 	const [transactionsData, itemsData] = await Promise.all([
 		getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken),
 		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
@@ -2844,7 +2847,11 @@ async function protectedRoute(
 			authorization.googleAccessToken,
 		),
 	]);
-	const items = mapInventoryItems(sheetData, transactionsData);
+	const allItems = mapInventoryItems(sheetData, transactionsData);
+	// Staf (VIEWER) hanya perlu baki: kos dan nilai tidak dihantar langsung.
+	const items = WRITE_ROLES.has(authorization.user.role)
+		? allItems
+		: allItems.map((item) => ({ ...item, kosSeunit: null, nilaiStokSemasa: null }));
 
 	return Response.json({
 		success: true,

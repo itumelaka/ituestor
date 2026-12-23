@@ -4,16 +4,12 @@ Senarai semak untuk menjadikan ITU eSTOR sistem stor tunggal. Tandakan setiap la
 
 ## A. Persediaan teknikal (sekali sahaja)
 
-- [ ] Merge PR #3 hingga #7 ikut turutan, kemudian deploy Worker:
-  ```powershell
-  cd C:\Users\burnk\OneDrive\Documents-assets\ITUeStor\ituestor
-  git checkout main; git pull
-  cd worker; npm ci; npx wrangler deploy
-  ```
+- [x] Worker dideploy automatik setiap kali `main` berubah (sejak 23 Dis 2026). Tidak perlu `wrangler deploy` manual.
+- [x] Header tab **AUDIT_LOG** dibetulkan supaya sepadan dengan `DATA_MODEL.md` (23 Dis 2026).
 - [ ] Hard refresh aplikasi (Ctrl+Shift+R), log masuk, pastikan butang Google dan dashboard muncul.
 - [x] Tab **USERS**: header `SESI_SAH_SELEPAS` (lajur K) telah ditambah pada 9 Dis 2026.
 - [x] Tab **REQUESTS** sedia ada digunakan untuk Permohonan (tiada tab baharu diperlukan).
-- [ ] Kongsi spreadsheet hanya kepada service account Worker dan pentadbir. Pengguna biasa guna aplikasi sahaja.
+- [x] Kongsi spreadsheet hanya kepada service account Worker dan pentadbir (disemak 23 Dis 2026). Pengguna biasa guna aplikasi sahaja.
 - [ ] Lindungi tab `AUDIT_LOG` (Data → Protect sheets and ranges) supaya hanya service account boleh edit.
 
 ## B. Ujian penerimaan (guna 1 item ujian, kemudian batalkan)
@@ -37,7 +33,7 @@ Senarai semak untuk menjadikan ITU eSTOR sistem stor tunggal. Tandakan setiap la
 
 - [ ] Tab legasi ditukar kepada baca sahaja (Protect sheet) dan dinamakan `ARKIB - ...`.
 - [ ] Maklumkan semua pegawai: semua pergerakan stok melalui ITU eSTOR sahaja; permohonan barang melalui menu **Permohonan**.
-- [ ] Luluskan akses pegawai (menu **Pengguna**) dan tetapkan peranan.
+- [ ] Tambah pegawai dan staf melalui menu **Pengguna** → **Tambah pengguna**.
 
 ## E. Selepas go-live (mingguan)
 

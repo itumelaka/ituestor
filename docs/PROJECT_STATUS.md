@@ -1,6 +1,6 @@
 # Status Projek ITU eSTOR
 
-**Tarikh status disahkan:** 7 September 2026
+**Tarikh status disahkan:** 23 Disember 2026
 
 > Checkpoint produksi 7 September 2026: Barang Keluar, pengurusan metadata/status item, serta aliran permohonan dan kelulusan akses pengguna telah dilaksanakan. Suite mengandungi 126 ujian lulus. Cloudflare Worker production versi `a104cb10-6599-4d89-9a64-4fd5b9cba394` telah dideploy dengan relay Google Apps Script bagi notifikasi kelulusan melalui `itumelaka@gmail.com`. Google OAuth berstatus `In production` dengan pengguna External.
 
@@ -17,7 +17,7 @@ Sistem belum dilepaskan secara rasmi kepada pegawai stor. Empat tab kategori leg
 | Repositori | <https://github.com/itumelaka/ituestor> |
 | Frontend | <https://itumelaka.github.io/ituestor/> |
 | Worker API | <https://ituestor-api.itumelaka.workers.dev> |
-| Version ID Worker | `cdeeb92f-…` aktif (disahkan 12 Disember 2026; ID penuh di Cloudflare) |
+| Version ID Worker | Deploy automatik daripada `main`; rujuk Cloudflare |
 | Log masuk | Google Identity Services terus ke Worker (Supabase tidak lagi digunakan) |
 | Persekitaran Worker | `production` |
 | Jumlah item produksi | 130 |
@@ -142,13 +142,45 @@ Menu ikut peranan, ditetapkan dalam `ROLE_VIEWS` (`assets/js/app.js`). Tiada mod
 | ADMIN_STOR, PEMBANTU_STOR (pegawai stor) | Stok Semasa, Barang Masuk, Barang Keluar, Daftar Item |
 | SUPER_ADMIN | Semua |
 
-Ini mengemaskan paparan sahaja. Kebenaran sebenar masih dikuatkuasakan oleh Worker, dan API item masih memulangkan kos kepada semua pengguna aktif.
+Had staf turut dikuatkuasakan oleh Worker: `VIEWER` tidak menerima kos/nilai dan tidak boleh membaca transaksi. Menu pegawai stor ialah penyusunan paparan; kebenaran API pegawai stor kekal seperti jadual dalam `API.md`.
 
 Header `AUDIT_LOG` live dibetulkan pada tarikh yang sama supaya sepadan dengan `DATA_MODEL.md`.
 
 ## Deploy Worker automatik (23 Disember 2026)
 
 Worker `ituestor-api` disambungkan kepada repo ini melalui Cloudflare Workers Builds. Setiap push ke `main` menjalankan `npx vitest run` dalam folder `worker`, kemudian `npx wrangler deploy` jika semua ujian lulus. Preview builds dimatikan. Versi sebelum sambungan ini: `cdeeb92f` (titik undur).
+
+## Semakan keselamatan (23 Disember 2026)
+
+**PASS, disemak pada sistem live**
+
+- Semua endpoint data menolak permintaan tanpa login (`401`).
+- Token diubah suai dan token `alg: none` ditolak; kelayakan Google palsu ditolak.
+- Sesi tamat selepas 12 jam; akaun sendiri tidak boleh dibuang.
+- Spreadsheet tidak dikongsi secara umum: akses hanya `itumelaka`, `burn.kajang` dan service account Worker.
+
+**PASS, disemak dengan ujian mock atau semakan kod**
+
+- 176/176 ujian Worker; `npm audit` tiada kelemahan.
+- Peranan dikuatkuasakan di Worker; staf tidak menerima harga atau transaksi.
+- Input dipaparkan melalui `escapeHtml`; CSV dilindungi daripada formula; Sheets ditulis dengan `RAW`.
+- CORS, CSP, had kadar dan pembatalan sesi aktif dalam kod; tiada rahsia ditemui dalam repo.
+
+**NOT VERIFIED**
+
+- Barang Masuk/Keluar, permohonan serta tambah/buang pengguna yang benar-benar menulis ke Sheet selepas perubahan ini.
+- Log masuk pegawai stor sebenar.
+
+**Risiko diterima buat masa ini**
+
+- Dua Barang Keluar serentak bagi item sama masih mempunyai tetingkap perlumbaan kecil (had Google Sheets).
+- GitHub App Cloudflare diberi akses kepada semua repo `itumelaka`.
+
+## Kerja seterusnya
+
+- [ ] Digitalkan borang permohonan barang pejabat; kekalkan bentuk templat asal. Menunggu imbasan borang. Modul Permohonan sedia ada boleh dijadikan asas.
+- [ ] Tetapkan stok minimum: semua 130 item masih 0, jadi amaran stok rendah tidak akan muncul.
+- [ ] Rekonsiliasi akhir dan tarikh go-live: [GO_LIVE.md](GO_LIVE.md).
 
 ## Status modul (Disember 2026)
 

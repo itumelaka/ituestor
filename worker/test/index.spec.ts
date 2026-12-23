@@ -2363,8 +2363,19 @@ describe("ITU eSTOR Worker", () => {
 		expect(body.error).toBe("AUTH_REQUIRED");
 	});
 
-	it("allows all four valid roles to read transactions", async () => {
-		for (const role of ["SUPER_ADMIN", "ADMIN_STOR", "PEMBANTU_STOR", "VIEWER"]) {
+	it("gives VIEWER stock balances without costs, and no transactions", async () => {
+		mockAuthenticatedFetch({ user: activeUser({ role: "VIEWER" }), inventoryRows: inventoryRows(1), transactionRows: [transactionRow({ KUANTITI: 3 })] });
+		const items = await (await dispatch("/api/items", "GET", bearerHeaders())).json<{ items: Array<Record<string, unknown>> }>();
+		expect(items.items[0]).toMatchObject({ stokSemasa: 15, statusStok: "TERSEDIA", kosSeunit: null, nilaiStokSemasa: null });
+		expect((await dispatch("/api/transactions", "GET", bearerHeaders())).status).toBe(403);
+		vi.restoreAllMocks();
+		mockAuthenticatedFetch({ user: activeUser({ role: "ADMIN_STOR" }), inventoryRows: inventoryRows(1) });
+		const full = await (await dispatch("/api/items", "GET", bearerHeaders())).json<{ items: Array<Record<string, unknown>> }>();
+		expect(full.items[0].kosSeunit).toBe(1234.5);
+	});
+
+	it("allows every store role to read transactions", async () => {
+		for (const role of ["SUPER_ADMIN", "ADMIN_STOR", "PEMBANTU_STOR"]) {
 			mockAuthenticatedFetch({
 				user: activeUser({ role }),
 				inventoryRows: inventoryRows(1),

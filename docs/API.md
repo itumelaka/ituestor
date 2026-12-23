@@ -68,7 +68,9 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `POST /api/users/:userId/approve` | Ya | Tidak | Tidak | Tidak |
 | `POST /api/users/:userId/reject` | Ya | Tidak | Tidak | Tidak |
 | `PATCH /api/users/:userId` | Ya | Tidak | Tidak | Tidak |
-| `GET /api/items` | Ya | Ya | Ya | Ya |
+| `POST /api/users` | Ya | Tidak | Tidak | Tidak |
+| `POST /api/users/:userId/remove` | Ya | Tidak | Tidak | Tidak |
+| `GET /api/items` | Ya | Ya | Ya | Tanpa kos/nilai |
 | `GET /api/audit` | Ya | Ya | Tidak | Tidak |
 | `GET /api/requests` | Semua | Semua | Semua | Sendiri |
 | `POST /api/requests` | Ya | Ya | Ya | Ya |
@@ -77,7 +79,7 @@ Ralat `POST /auth/google`: `VALIDATION_ERROR` (400), `INVALID_TOKEN` (401), `EMA
 | `POST /api/requests/:id/cancel` | Pemohon | Pemohon | Pemohon | Pemohon |
 | `POST /api/items` | Ya | Ya | Tidak | Tidak |
 | `POST /api/transactions/in` | Ya | Ya | Ya | Tidak |
-| `GET /api/transactions` | Ya | Ya | Ya | Ya |
+| `GET /api/transactions` | Ya | Ya | Ya | Tidak |
 | `POST /api/transactions/:transactionId/cancel` | Ya | Ya | Tidak | Tidak |
 
 ## `GET /health`
@@ -133,7 +135,14 @@ SUPER_ADMIN menukar peranan atau menggantung/mengaktifkan semula pengguna sedia 
 - Tiada perubahan → `200 { changed: false }` tanpa tulis. Perubahan → audit `UPDATE_USER`.
 - Digantung + lajur `SESI_SAH_SELEPAS` wujud → semua sesi pengguna itu dibatalkan serta-merta (akses juga disekat melalui semakan `STATUS`).
 
+## `POST /api/users` dan `POST /api/users/:userId/remove`
+
+- Tambah: `{ "nama", "email", "role" }`. Pengguna terus `AKTIF`, audit `CREATE_USER`, e-mel makluman dicuba. E-mel yang masih `AKTIF` atau `DIGANTUNG`: `409 USER_ALREADY_EXISTS`. Rekod `MENUNGGU`, `DITOLAK`, `TIDAK_AKTIF` atau `DIBUANG` diaktifkan semula dengan ID sama.
+- Buang: `STATUS = DIBUANG`, `ROLE` dikosongkan, sesi dibatalkan, audit `REMOVE_USER`. Baris tidak dipadam. Akaun sendiri: `409 SELF_UPDATE_NOT_ALLOWED`.
+
 ## `GET /api/items`
+
+Bagi `VIEWER`, `kosSeunit` dan `nilaiStokSemasa` dipulangkan sebagai `null`.
 
 Membaca `MASTER_ITEM` dan `TRANSACTIONS`. Hanya transaksi `STATUS = SAH` dikira.
 
@@ -295,6 +304,8 @@ Parameter pilihan:
 
 ## `POST /api/transactions/:transactionId/cancel`
 
+Barang Masuk tidak boleh dibatalkan jika baki akan menjadi negatif (`409 INSUFFICIENT_STOCK`). Batalkan Barang Keluar berkaitan dahulu.
+
 Hanya `SUPER_ADMIN` dan `ADMIN_STOR` boleh membatalkan transaksi `SAH`.
 
 ```json
@@ -389,6 +400,7 @@ Aliran status: `MENUNGGU` → `DILULUSKAN` → `DISERAHKAN`, atau `MENUNGGU` →
 - `GET /api/requests[?status=&mine=1]`: VIEWER hanya nampak permohonan sendiri.
 - `approve`: `{ catatan? }`. ADMIN_STOR tidak boleh lulus permohonan sendiri. Kelulusan untuk kuantiti penuh yang dipohon.
 - `reject`: `{ catatan }` wajib (≥ 3 aksara).
+- `cancel`: dari `MENUNGGU` atau `DILULUSKAN`; ditolak jika barang sudah dikeluarkan.
 - `issue`: rekod Barang Keluar automatik (semakan stok sama seperti `/api/transactions/out`, idempotens melalui ID permohonan), isi `FULFILLED_*` dan `TRANSACTION_ID`. Stok tak cukup → `409 INSUFFICIENT_STOCK`, status kekal `DILULUSKAN`.
 - `cancel`: pemohon sahaja, semasa `MENUNGGU`.
 - Catatan setiap tindakan ditambah pada `CATATAN` (contoh `Lulus: ambil di stor`). Setiap tindakan direkod dalam `AUDIT_LOG` (`MODULE = REQUEST`).
