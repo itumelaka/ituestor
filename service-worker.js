@@ -1,4 +1,4 @@
-const CACHE_NAME = "ituestor-shell-v13";
+const CACHE_NAME = "ituestor-shell-v14";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -21,7 +21,7 @@ const SHELL_ASSETS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
