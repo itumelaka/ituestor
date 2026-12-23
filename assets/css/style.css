@@ -795,3 +795,16 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 .audit-table details summary { cursor: pointer; color: #14569c; font-weight: 900; }
 .audit-table pre { max-width: 420px; max-height: 240px; overflow: auto; margin: 4px 0 8px; padding: 8px; background: #fff; border: 1px solid #eadfd3; border-radius: 8px; font-size: 10px; white-space: pre-wrap; word-break: break-all; }
 .audit-table details p { margin: 6px 0 0; font-size: 10px; font-weight: 900; }
+
+/* "display" pada kelas tidak boleh mengatasi atribut hidden (menu, avatar, carian). */
+.nav-link[hidden], .avatar[hidden], .search[hidden] { display: none !important; }
+
+/* Paparan staf (VIEWER): nama, kategori, unit, baki dan status sahaja. */
+.staff-view .staff-hide,
+.staff-view #stok-semasa .estor-table :is(th, td):is(:nth-child(1), :nth-child(6), :nth-child(8)):not([colspan]) { display: none; }
+.staff-view #stok-semasa .estor-clickable tbody tr { cursor: default; }
+.staff-view #stok-semasa .estor-table :is(th, td) { overflow-wrap: normal; word-break: normal; }
+.staff-view #stok-semasa .estor-table td:nth-child(7) { white-space: nowrap; }
+@media (max-width: 560px) {
+  .staff-view #stok-semasa .estor-table :is(th, td):nth-child(3):not([colspan]) { display: none; }
+}

@@ -132,6 +132,20 @@ Tidak disahkan: ujian smoke yang menulis data (Barang Masuk/Keluar, Permohonan, 
 
 Nota: repo tempatan di komputer pembangun ketinggalan 12 commit di belakang `origin/main` pada tarikh ini. Jalankan `git pull` sebelum sebarang deploy daripada folder tersebut.
 
+## eSTOR Ringkas (23 Disember 2026)
+
+Menu ikut peranan, ditetapkan dalam `ROLE_VIEWS` (`assets/js/app.js`). Tiada modul dibuang.
+
+| Peranan | Menu |
+|---|---|
+| VIEWER (staf) | Stok Semasa sahaja; tanpa kos dan nilai |
+| ADMIN_STOR, PEMBANTU_STOR (pegawai stor) | Stok Semasa, Barang Masuk, Barang Keluar, Daftar Item |
+| SUPER_ADMIN | Semua |
+
+Ini mengemaskan paparan sahaja. Kebenaran sebenar masih dikuatkuasakan oleh Worker, dan API item masih memulangkan kos kepada semua pengguna aktif.
+
+Header `AUDIT_LOG` live dibetulkan pada tarikh yang sama supaya sepadan dengan `DATA_MODEL.md`.
+
 ## Status modul (Disember 2026)
 
 - [x] Barang Keluar.

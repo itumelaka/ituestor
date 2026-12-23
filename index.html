@@ -592,7 +592,7 @@
           <div>
             <p class="eyebrow">INVENTORI</p>
             <h1>Stok Semasa</h1>
-            <p>Baki semasa setiap item berdasarkan stok awal dan transaksi SAH. Klik baris untuk butiran.</p>
+            <p>Baki semasa setiap item berdasarkan stok awal dan transaksi SAH.<span class="staff-hide"> Klik baris untuk butiran.</span></p>
           </div>
           <span class="register-icon" aria-hidden="true">📦</span>
         </section>
@@ -607,10 +607,10 @@
             <label>Cari<input type="search" id="stockSearch" placeholder="ID, nama, kategori, unit"></label>
             <label>Kategori<select id="stockCategory"><option value="">Semua kategori</option></select></label>
             <label>Status stok<select id="stockStatus"><option value="">Semua</option><option>HABIS</option><option>RENDAH</option><option>TERSEDIA</option></select></label>
-            <label class="estor-check estor-check-inline"><input type="checkbox" id="stockIncludeInactive"> Termasuk item tidak aktif</label>
+            <label class="estor-check estor-check-inline staff-hide"><input type="checkbox" id="stockIncludeInactive"> Termasuk item tidak aktif</label>
           </div>
           <dl class="item-details estor-summary" id="stockSummary"></dl>
-          <div class="estor-actions"><button type="button" class="estor-button" id="stockExport">Muat turun CSV</button></div>
+          <div class="estor-actions staff-hide"><button type="button" class="estor-button" id="stockExport">Muat turun CSV</button></div>
         </section>
         <section class="estor-card wide">
           <div class="estor-table-wrap">

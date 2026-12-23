@@ -290,6 +290,24 @@ function setUserManagementState(state, message, retry = false) {
   elements.retryUsers.hidden = !retry;
 }
 
+// Menu ringkas ikut peranan. SUPER_ADMIN (tiada dalam senarai) nampak semua menu.
+// Untuk buka menu lain kepada sesuatu peranan, tambah hash halaman di sini sahaja.
+const SIMPLE_HOME = "#stok-semasa";
+const ROLE_VIEWS = {
+  ADMIN_STOR: [SIMPLE_HOME, "#barang-masuk", "#barang-keluar", "#daftar-item"],
+  PEMBANTU_STOR: [SIMPLE_HOME, "#barang-masuk", "#barang-keluar", "#daftar-item"],
+  VIEWER: [SIMPLE_HOME]
+};
+
+function canOpenView(hash) {
+  const allowed = ROLE_VIEWS[currentApplicationUser?.role];
+  return !allowed || allowed.includes(hash || "#dashboard");
+}
+
+function isStaffView() {
+  return currentApplicationUser?.role === "VIEWER";
+}
+
 function canCreateItem() {
   return ["SUPER_ADMIN", "ADMIN_STOR"].includes(currentApplicationUser?.role);
 }
@@ -1532,6 +1550,10 @@ async function submitUserUpdate(button, userId, role, record) {
 }
 
 function showView(hash) {
+  if (accessGranted && !canOpenView(hash)) {
+    hash = SIMPLE_HOME;
+    window.history.replaceState(null, "", hash);
+  }
   const extra = extraViews.get(hash);
   const extraActive = Boolean(extra && (!extra.canShow || extra.canShow()));
   extraViews.forEach((view, key) => {
@@ -1899,7 +1921,9 @@ function showAuthorizedUser(session, applicationUser) {
   if (roleLabel) roleLabel.textContent = applicationUser.role;
   elements.userProfile.hidden = false;
   currentApplicationUser = applicationUser;
+  navLinks.forEach((link) => { link.hidden = !canOpenView(link.getAttribute("href")); });
   elements.userManagementNav.hidden = !canManageUsers();
+  document.getElementById("auditNav").hidden = !canManageUsers();
   const mayCreateItems = canCreateItem();
   elements.openCreateItem.hidden = !mayCreateItems;
   elements.createItemSubmit.disabled = !mayCreateItems;
@@ -1920,7 +1944,7 @@ function showAuthorizedUser(session, applicationUser) {
     setOutgoingState("ready", "");
   }
   accessGranted = true;
-  document.body.className = "auth-signed-in";
+  document.body.className = isStaffView() ? "auth-signed-in staff-view" : "auth-signed-in";
   cleanOAuthUrl();
   showView(window.location.hash);
 }
@@ -2019,7 +2043,7 @@ async function checkApplicationAccess(session) {
 
     showAuthorizedUser(session, data.user);
     ensureInventoryData(session.access_token);
-    ensureTransactionsData(session.access_token);
+    if (!isStaffView()) ensureTransactionsData(session.access_token);
   })().finally(() => {
     accessRequest = null;
   });

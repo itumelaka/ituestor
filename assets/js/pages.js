@@ -3,9 +3,9 @@
 
 const ROLE_DESCRIPTIONS = [
   ["SUPER_ADMIN", "Semua tindakan, termasuk urus pengguna dan peranan."],
-  ["ADMIN_STOR", "Daftar/sunting item, Barang Masuk/Keluar, batal transaksi, lulus permohonan."],
-  ["PEMBANTU_STOR", "Rekod Barang Masuk/Keluar dan buat permohonan."],
-  ["VIEWER", "Lihat inventori, transaksi dan laporan sahaja."]
+  ["ADMIN_STOR", "Pegawai stor: Stok Semasa, Barang Masuk, Barang Keluar, daftar/sunting item."],
+  ["PEMBANTU_STOR", "Stok Semasa, Barang Masuk dan Barang Keluar. Tidak boleh daftar item baharu."],
+  ["VIEWER", "Staf: lihat Stok Semasa sahaja."]
 ];
 
 function pageElement(id) {
@@ -94,7 +94,7 @@ async function revokeAllSessions() {
   }
 }
 
-registerExtraView("#tetapan", { title: "Tetapan", onShow: () => { pageElement("auditNav").hidden = !canViewAudit(); renderSettings(); } });
+registerExtraView("#tetapan", { title: "Tetapan", onShow: () => { pageElement("auditNav").hidden = !canViewAudit() || !canOpenView("#audit"); renderSettings(); } });
 registerExtraView("#audit", { title: "Log Audit", canShow: canViewAudit, onShow: loadAudit });
 pageElement("auditForm").addEventListener("submit", (event) => { event.preventDefault(); loadAudit(); });
 pageElement("revokeSessions").addEventListener("click", revokeAllSessions);
@@ -189,7 +189,8 @@ function renderStock() {
   const low = rows.filter((view) => view.operationalStatus === "RENDAH").length;
   const out = rows.filter((view) => view.operationalStatus === "HABIS").length;
   pageElement("stockSummary").innerHTML = [
-    ["Item dipaparkan", numberText(rows.length)], ["Nilai stok", moneyText(totalValue)],
+    ["Item dipaparkan", numberText(rows.length)],
+    isStaffView() ? ["Ada stok", numberText(rows.length - out)] : ["Nilai stok", moneyText(totalValue)],
     ["Stok rendah", numberText(low)], ["Habis", numberText(out)]
   ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
   pageElement("stockRows").innerHTML = rows.length ? rows.map((view) => {
@@ -628,6 +629,7 @@ function openFromRow(event) {
   if (event.type === "keydown" && event.key !== "Enter") return;
   const itemRow = event.target.closest("[data-item-id]");
   const txRow = event.target.closest("[data-transaction-id]");
+  if (itemRow && isStaffView()) return;
   if (itemRow) openItemDetails(itemRow.dataset.itemId, itemRow);
   else if (txRow) openTransactionDetails(txRow.dataset.transactionId, txRow);
 }
@@ -639,7 +641,7 @@ function openFromRow(event) {
 let pendingCountRequested = false;
 document.addEventListener("estor:data", () => {
   if (!pendingCountRequested) { pendingCountRequested = true; loadPendingCount(); }
-  pageElement("auditNav").hidden = !canViewAudit();
+  pageElement("auditNav").hidden = !canViewAudit() || !canOpenView("#audit");
   const hash = currentHash();
   if (hash === "#stok-semasa") renderStock();
   if (hash === "#carian") renderSearch();
