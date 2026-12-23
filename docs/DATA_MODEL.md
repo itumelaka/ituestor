@@ -164,7 +164,7 @@ Menyimpan profil dan peranan pengguna yang dibenarkan mengakses ITU eSTOR.
 | `NAMA` | Teks | Ya | Nama paparan rasmi. |
 | `EMAIL` | E-mel | Ya | Unik, ditrim dan ditukar kepada huruf kecil. |
 | `ROLE` | Enum | Bersyarat | Kosong semasa permohonan `MENUNGGU`; selepas kelulusan: `SUPER_ADMIN`, `ADMIN_STOR`, `PEMBANTU_STOR` atau `VIEWER`. |
-| `STATUS` | Enum | Ya | `MENUNGGU`, `AKTIF`, `DITOLAK`, `DIGANTUNG`, `TIDAK_AKTIF`. |
+| `STATUS` | Enum | Ya | `MENUNGGU`, `AKTIF`, `DITOLAK`, `DIGANTUNG`, `TIDAK_AKTIF`, `DIBUANG`. |
 | `CREATED_AT` | Timestamp | Ya | Masa pengguna didaftarkan. |
 | `UPDATED_AT` | Timestamp | Ya | Masa perubahan terakhir. |
 
@@ -310,16 +310,16 @@ Menyimpan konfigurasi ringkas aplikasi dalam bentuk pasangan kunci-nilai.
 
 | Tindakan | SUPER_ADMIN | ADMIN_STOR | PEMBANTU_STOR | VIEWER |
 |---|:---:|:---:|:---:|:---:|
-| Lihat profil, item dan transaksi | Ya | Ya | Ya | Ya |
-| Daftar item baharu | Ya | Ya | Tidak | Tidak |
-| Rekod Barang Masuk / Tambah Stok | Ya | Ya | Ya | Tidak |
+| Lihat baki stok | Ya | Ya | Ya | Ya, tanpa kos/nilai |
+| Lihat transaksi | Ya | Ya | Ya | Tidak |
+| Daftar, sunting dan nyahaktif item | Ya | Ya | Tidak | Tidak |
+| Rekod Barang Masuk / Barang Keluar | Ya | Ya | Ya | Tidak |
 | Batalkan transaksi `SAH` | Ya | Ya | Tidak | Tidak |
-| Barang Keluar | Belum aktif | Belum aktif | Belum aktif | Belum aktif |
-| Lulus permohonan | Belum aktif | Belum aktif | Belum aktif | Belum aktif |
-| Urus pengguna/peranan | Belum aktif | Belum aktif | Belum aktif | Belum aktif |
-| Ubah tetapan kritikal | Belum aktif | Belum aktif | Belum aktif | Belum aktif |
+| Lulus permohonan | Ya | Ya | Tidak | Tidak |
+| Serah barang permohonan | Ya | Ya | Ya | Tidak |
+| Urus pengguna/peranan | Ya | Tidak | Tidak | Tidak |
 
-Kebenaran di atas dikuatkuasakan oleh Worker selepas pengesahan token, `STATUS = AKTIF` dan padanan peranan. Baris `Belum aktif` bukan kebenaran tersirat dan tidak boleh dilaksanakan tanpa endpoint, validasi, audit dan ujian khusus.
+Kebenaran di atas dikuatkuasakan oleh Worker selepas pengesahan token, `STATUS = AKTIF` dan padanan peranan.
 
 ### Larangan suntingan stok terus
 
