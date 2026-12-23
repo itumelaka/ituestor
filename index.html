@@ -517,7 +517,7 @@
           <div>
             <p class="eyebrow">KAWALAN AKSES</p>
             <h1>Pengurusan Pengguna</h1>
-            <p>Luluskan permohonan log masuk Google, tukar peranan atau gantung akses pengguna. Setiap perubahan direkod dalam audit.</p>
+            <p>Tambah, luluskan, tukar peranan, gantung atau buang pengguna. Setiap perubahan direkod dalam audit.</p>
           </div>
           <span class="register-icon" aria-hidden="true">👥</span>
         </section>
@@ -527,6 +527,21 @@
           <span id="userManagementStateMessage">Memuatkan pengguna…</span>
           <button id="retryUsers" type="button" hidden>Cuba lagi</button>
         </div>
+
+        <section class="estor-card wide add-user-card">
+          <h2>Tambah pengguna</h2>
+          <form class="estor-form" id="addUserForm" novalidate>
+            <label>Nama<input type="text" id="addUserName" maxlength="160" autocomplete="off" placeholder="Nama penuh" required></label>
+            <label>E-mel Google<input type="email" id="addUserEmail" maxlength="254" autocomplete="off" inputmode="email" placeholder="nama@gmail.com" required></label>
+            <label>Peranan<select id="addUserRole">
+              <option value="VIEWER">Staf (lihat stok sahaja)</option>
+              <option value="ADMIN_STOR">Pegawai stor</option>
+              <option value="SUPER_ADMIN">Admin (semua menu)</option>
+            </select></label>
+            <div class="estor-actions"><button type="submit" class="estor-button primary" id="addUserSubmit">+ Tambah</button></div>
+          </form>
+          <p>Pengguna boleh terus log masuk menggunakan akaun Google tersebut. Tidak perlu diluluskan lagi.</p>
+        </section>
 
         <section class="register-results" aria-labelledby="userManagementSummary">
           <div class="result-bar"><p id="userManagementSummary">Menunggu data pengguna…</p></div>

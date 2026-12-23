@@ -2876,6 +2876,52 @@ describe("ITU eSTOR Worker", () => {
 			expect((await patch("bukan-id", { role: "VIEWER", status: "AKTIF", sebab: "Ujian" })).status).toBe(404);
 		});
 	});
+	describe("add and remove users", () => {
+		const NEW_EMAIL = "pegawai.stor@example.com";
+		const post = (path: string, body: unknown, token?: string) => dispatch(path, "POST",
+			{ ...bearerHeaders(token), "Content-Type": "application/json", Origin: PRODUCTION_ORIGIN }, JSON.stringify(body));
+		const actions = (audits: string[][]) => audits.map((row) => row[AUDIT_HEADERS.indexOf("ACTION")]);
+
+		it("adds a user who can sign in straight away, removes them, then adds them back", async () => {
+			const audits: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser()], auditRows: audits, withSessionColumn: true });
+			const added = await post("/api/users", { nama: "Pegawai Stor", email: ` ${NEW_EMAIL.toUpperCase()} `, role: "ADMIN_STOR" });
+			expect(added.status).toBe(201);
+			const { user } = await added.json<{ user: { userId: string } }>();
+			expect(user).toMatchObject({ email: NEW_EMAIL, role: "ADMIN_STOR", status: "AKTIF" });
+			const token = await mintSessionToken(NEW_EMAIL);
+			expect((await dispatch("/api/items", "GET", bearerHeaders(token))).status).toBe(200);
+			expect((await post("/api/users", { nama: "Pegawai Stor", email: NEW_EMAIL, role: "VIEWER" })).status).toBe(409);
+
+			expect((await post(`/api/users/${user.userId}/remove`, {})).status).toBe(200);
+			expect((await dispatch("/api/items", "GET", bearerHeaders(token))).status).toBe(401);
+			const later = await mintSessionToken(NEW_EMAIL, { iat: Math.floor(Date.now() / 1000) + 5 });
+			expect((await dispatch("/api/me", "GET", bearerHeaders(later))).status).toBe(403);
+			const list = await (await dispatch("/api/users", "GET", bearerHeaders())).json<{ users: Array<{ email: string }> }>();
+			expect(list.users.map((entry) => entry.email)).toEqual([TEST_USER_EMAIL]);
+			expect(await (await post(`/api/users/${user.userId}/remove`, {})).json()).toMatchObject({ replayed: true });
+
+			const back = await post("/api/users", { nama: "Pegawai Stor", email: NEW_EMAIL, role: "VIEWER" });
+			expect(await back.json()).toMatchObject({ user: { userId: user.userId, role: "VIEWER", status: "AKTIF" } });
+			expect((await dispatch("/api/items", "GET", bearerHeaders(later))).status).toBe(200);
+			expect(actions(audits)).toEqual(["CREATE_USER", "REMOVE_USER", "CREATE_USER"]);
+		});
+
+		it("refuses other roles, self removal, bad input and unknown ids", async () => {
+			const audits: string[][] = [];
+			mockAuthenticatedFetch({ users: [activeUser(), activeUser({ userId: "USR-ADMIN", email: "stor@example.com", role: "ADMIN_STOR" })], auditRows: audits });
+			const stor = await mintSessionToken("stor@example.com");
+			expect((await post("/api/users", { nama: "Baru", email: NEW_EMAIL, role: "SUPER_ADMIN" }, stor)).status).toBe(403);
+			expect((await post("/api/users/USR-0001/remove", {}, stor)).status).toBe(403);
+			expect((await post("/api/users/USR-0001/remove", {})).status).toBe(409);
+			expect((await post("/api/users/USR-TIADA/remove", {})).status).toBe(404);
+			for (const body of [{ nama: "", email: NEW_EMAIL, role: "VIEWER" }, { nama: "Baru", email: "bukan emel", role: "VIEWER" }, { nama: "Baru", email: NEW_EMAIL, role: "ROOT" }, []]) {
+				expect((await post("/api/users", body)).status).toBe(400);
+			}
+			expect(audits).toHaveLength(0);
+		});
+	});
+
 	describe("transaction date range", () => {
 		const rows = () => [
 			transactionRow({ TRANSACTION_ID: "TXN-NOV", TIMESTAMP: "2026-11-30T23:30:00+08:00" }),
