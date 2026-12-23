@@ -146,6 +146,10 @@ Ini mengemaskan paparan sahaja. Kebenaran sebenar masih dikuatkuasakan oleh Work
 
 Header `AUDIT_LOG` live dibetulkan pada tarikh yang sama supaya sepadan dengan `DATA_MODEL.md`.
 
+## Deploy Worker automatik (23 Disember 2026)
+
+Worker `ituestor-api` disambungkan kepada repo ini melalui Cloudflare Workers Builds. Setiap push ke `main` menjalankan `npx vitest run` dalam folder `worker`, kemudian `npx wrangler deploy` jika semua ujian lulus. Preview builds dimatikan. Versi sebelum sambungan ini: `cdeeb92f` (titik undur).
+
 ## Status modul (Disember 2026)
 
 - [x] Barang Keluar.
