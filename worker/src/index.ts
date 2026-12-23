@@ -1607,8 +1607,8 @@ function aggregateStockMovements(
 		const itemId = String(record.ITEM_ID ?? "").trim();
 		if (!itemId || !knownItemIds.has(itemId)) continue;
 
-		const quantity = Number(String(record.KUANTITI ?? "").trim());
-		if (!Number.isFinite(quantity) || quantity <= 0) continue;
+		const quantity = sheetNumber(record.KUANTITI);
+		if (quantity === null || quantity <= 0) continue;
 
 		const type = String(record.JENIS ?? "").trim().toUpperCase();
 		const positive = POSITIVE_TRANSACTION_TYPES.has(type);
@@ -1643,8 +1643,8 @@ function mapInventoryItems(
 				.replace(/,/g, "")
 				.trim(),
 		);
-		const stokAwal = Number(record.STOK_AWAL || 0);
-		const stokMinimum = Number(record.STOK_MINIMUM || 0);
+		const stokAwal = sheetNumber(record.STOK_AWAL) ?? 0;
+		const stokMinimum = sheetNumber(record.STOK_MINIMUM) ?? 0;
 		const movement = movements.get(itemId) ?? { jumlahMasuk: 0, jumlahKeluar: 0 };
 		const stokSemasa = roundDecimal(stokAwal + movement.jumlahMasuk - movement.jumlahKeluar);
 		const nilaiStokSemasa = roundMoney(stokSemasa * kosSeunit);
@@ -1916,9 +1916,10 @@ async function cancelTransactionRoute(
 	}
 	const transactionId = normalizedTransactionId(transactionIdInput);
 	const reason = cancellationReason(await readJsonBody(request));
-	const [transactionsData, auditData] = await Promise.all([
+	const [transactionsData, auditData, itemsData] = await Promise.all([
 		getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken),
 		getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken),
+		getSheetValues(env, env.MASTER_ITEM_SHEET, authorization.googleAccessToken),
 	]);
 	const headers = sheetHeaders(transactionsData);
 	const records = rowsToRecords(transactionsData);
@@ -1960,6 +1961,25 @@ async function cancelTransactionRoute(
 	}
 	if (existingAudit) {
 		throw new ApiError(409, "CANCELLATION_CONFLICT", "Rekod pembatalan bercanggah dengan status transaksi.");
+	}
+
+	// Barang yang sudah dikeluarkan tidak boleh "hilang" dari Barang Masuk: baki akan jadi negatif.
+	if (POSITIVE_TRANSACTION_TYPES.has(String(record.JENIS ?? "").trim().toUpperCase())) {
+		const item = rowsToRecords(itemsData).find(
+			(candidate) => String(candidate.ITEM_ID ?? "").trim() === String(record.ITEM_ID ?? "").trim(),
+		);
+		if (item) {
+			const stokSemasa = currentStockForItem(item, transactionsData);
+			const kuantitiBatal = sheetNumber(record.KUANTITI) ?? 0;
+			if (kuantitiBatal > 0 && roundDecimal(stokSemasa - kuantitiBatal) < 0) {
+				throw new ApiError(
+					409,
+					"INSUFFICIENT_STOCK",
+					"Tidak boleh dibatalkan: sebahagian stok ini telah dikeluarkan. Batalkan Barang Keluar berkaitan dahulu.",
+					{ stokSemasa, kuantitiBatal },
+				);
+			}
+		}
 	}
 
 	const statusColumn = headers.indexOf("STATUS");
@@ -2241,6 +2261,117 @@ async function updateUserRoute(request: Request, env: Env, userIdInput: string):
 	return Response.json({ success: true, changed: true, user: publicAccessUser(record) });
 }
 
+/** Status pengguna yang dibuang: baris dan sejarah dikekalkan, akses ditutup, tidak disenaraikan. */
+const REMOVED_USER_STATUS = "DIBUANG";
+const RE_ADDABLE_USER_STATUSES = new Set(["MENUNGGU", "DITOLAK", "TIDAK_AKTIF", REMOVED_USER_STATUS]);
+
+function validateNewUser(value: unknown): { nama: string; email: string; role: string } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		throw new ApiError(400, "VALIDATION_ERROR", "Maklumat pengguna diperlukan.");
+	}
+	const input = value as Record<string, unknown>;
+	const nama = cleanDisplayText(requiredText(input.nama, "Nama", 160), 160);
+	const email = normalizeEmail(requiredText(input.email, "E-mel", 254));
+	if (nama.length < 2) throw new ApiError(400, "VALIDATION_ERROR", "Nama tidak sah.");
+	if (!/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[a-z]{2,}$/.test(email)) throw new ApiError(400, "VALIDATION_ERROR", "E-mel tidak sah.");
+	return { nama, email, ...validateAccessDecision(input) };
+}
+
+async function userChangeAudit(
+	env: Env,
+	authorization: { user: AuthorizedUser; googleAccessToken: string },
+	action: "CREATE_USER" | "REMOVE_USER",
+	userId: string,
+	timestamp: string,
+	before: Record<string, string> | null,
+	after: Record<string, string>,
+	catatan: string,
+): Promise<void> {
+	const auditData = await getSheetValues(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken);
+	await appendSheetRecord(env, env.AUDIT_LOG_SHEET, authorization.googleAccessToken,
+		requireSheetHeaders(auditData, ["AUDIT_ID", "ACTION", "MODULE", "RECORD_ID"]), {
+			AUDIT_ID: await stableId("AUD", `${action}:${userId}:${timestamp}`),
+			TIMESTAMP: timestamp,
+			USER_EMAIL: authorization.user.email,
+			USER_NAME: authorization.user.nama,
+			ACTION: action,
+			MODULE: "USER",
+			RECORD_ID: userId,
+			BEFORE_JSON: before ? JSON.stringify(before) : "",
+			AFTER_JSON: JSON.stringify(after),
+			CATATAN: catatan,
+		});
+}
+
+/** SUPER_ADMIN tambah pengguna terus sebagai AKTIF, tanpa menunggu dia log masuk dahulu. */
+async function createUserRoute(request: Request, env: Env): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	if (authorization.user.role !== "SUPER_ADMIN") {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya SUPER_ADMIN boleh mengurus pengguna.");
+	}
+	const payload = validateNewUser(await readJsonBody(request));
+	const usersData = await getSheetValues(env, env.USERS_SHEET, authorization.googleAccessToken);
+	const headers = requireSheetHeaders(usersData, ["USER_ID", "NAMA", "EMAIL", "ROLE", "STATUS", "CREATED_AT", "UPDATED_AT"]);
+	const records = rowsToRecords(usersData);
+	const recordIndex = records.findIndex((candidate) => normalizeEmail(candidate.EMAIL) === payload.email);
+	const existing = recordIndex >= 0 ? records[recordIndex] : undefined;
+	const timestamp = malaysiaTimestamp();
+	if (existing && !RE_ADDABLE_USER_STATUSES.has(userFromRecord(existing).status)) {
+		throw new ApiError(409, "USER_ALREADY_EXISTS", "E-mel ini telah berdaftar.");
+	}
+
+	const before = existing ? { ...existing } : null;
+	const record: Record<string, string> = {
+		...(existing ?? { USER_ID: await stableId("USR", payload.email), EMAIL: payload.email, CREATED_AT: timestamp }),
+		NAMA: payload.nama,
+		ROLE: payload.role,
+		STATUS: "AKTIF",
+		UPDATED_AT: timestamp,
+	};
+	if (existing) {
+		await updateSheetCells(env, env.USERS_SHEET, authorization.googleAccessToken,
+			["NAMA", "ROLE", "STATUS", "UPDATED_AT"].map((header) => ({
+				columnIndex: headers.indexOf(header), rowNumber: recordIndex + 2, value: record[header],
+			})));
+	} else {
+		await appendSheetRecord(env, env.USERS_SHEET, authorization.googleAccessToken, headers, record);
+	}
+	await userChangeAudit(env, authorization, "CREATE_USER", record.USER_ID, timestamp, before, record,
+		`Pengguna ditambah sebagai ${payload.role}`);
+	const notification = await sendAccessApprovedEmail(env, userFromRecord(record));
+	return Response.json({ success: true, user: publicAccessUser(record), notification }, { status: 201 });
+}
+
+/** SUPER_ADMIN buang pengguna: akses ditutup serta-merta, rekod lama kekal untuk audit. */
+async function removeUserRoute(request: Request, env: Env, userIdInput: string): Promise<Response> {
+	const authorization = await authorizeRequest(request, env);
+	if (authorization.user.role !== "SUPER_ADMIN") {
+		throw new ApiError(403, "ROLE_NOT_ALLOWED", "Hanya SUPER_ADMIN boleh mengurus pengguna.");
+	}
+	const userId = normalizedUserId(userIdInput);
+	const usersData = await getSheetValues(env, env.USERS_SHEET, authorization.googleAccessToken);
+	const headers = requireSheetHeaders(usersData, ["USER_ID", "ROLE", "STATUS", "UPDATED_AT"]);
+	const records = rowsToRecords(usersData);
+	const recordIndex = records.findIndex((candidate) => String(candidate.USER_ID ?? "").trim() === userId);
+	if (recordIndex < 0) throw new ApiError(404, "USER_NOT_FOUND", "Pengguna tidak ditemui.");
+	const record = records[recordIndex];
+	const current = userFromRecord(record);
+	if (current.email === authorization.user.email) {
+		throw new ApiError(409, "SELF_UPDATE_NOT_ALLOWED", "Anda tidak boleh membuang akaun sendiri.");
+	}
+	if (current.status === REMOVED_USER_STATUS) return Response.json({ success: true, replayed: true, userId });
+
+	const before = { ...record };
+	const timestamp = malaysiaTimestamp();
+	const changes: Record<string, string> = { ROLE: "", STATUS: REMOVED_USER_STATUS, UPDATED_AT: timestamp };
+	if (headers.includes("SESI_SAH_SELEPAS")) changes.SESI_SAH_SELEPAS = new Date(Date.now() + 1000).toISOString();
+	await updateSheetCells(env, env.USERS_SHEET, authorization.googleAccessToken,
+		Object.entries(changes).map(([header, value]) => ({ columnIndex: headers.indexOf(header), rowNumber: recordIndex + 2, value })));
+	Object.assign(record, changes);
+	await userChangeAudit(env, authorization, "REMOVE_USER", userId, timestamp, before, record, "Pengguna dibuang oleh pentadbir");
+	return Response.json({ success: true, replayed: false, userId });
+}
+
 /* ---------- Permohonan barang ---------- */
 
 const REQUEST_HEADERS = [
@@ -2442,11 +2573,11 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	const requested = sheetNumber(record.KUANTITI) ?? 0;
 	const isOwner = normalizeEmail(record.REQUESTED_BY_EMAIL) === authorization.user.email;
 
-	const transitions: Record<string, { from: string; to: string }> = {
-		approve: { from: "MENUNGGU", to: "DILULUSKAN" },
-		reject: { from: "MENUNGGU", to: "DITOLAK" },
-		issue: { from: "DILULUSKAN", to: "DISERAHKAN" },
-		cancel: { from: "MENUNGGU", to: "DIBATALKAN" },
+	const transitions: Record<string, { from: string[]; to: string }> = {
+		approve: { from: ["MENUNGGU"], to: "DILULUSKAN" },
+		reject: { from: ["MENUNGGU"], to: "DITOLAK" },
+		issue: { from: ["DILULUSKAN"], to: "DISERAHKAN" },
+		cancel: { from: ["MENUNGGU", "DILULUSKAN"], to: "DIBATALKAN" },
 	};
 	const transition = transitions[action];
 	if (action === "cancel" && !isOwner && !REQUEST_APPROVER_ROLES.has(role)) {
@@ -2458,8 +2589,19 @@ async function requestActionRoute(request: Request, env: Env, idInput: string, a
 	if (current === transition.to) {
 		return Response.json({ success: true, replayed: true, request: publicRequest(record) });
 	}
-	if (current !== transition.from) {
+	if (!transition.from.includes(current)) {
 		throw new ApiError(409, "REQUEST_STATUS_CONFLICT", "Status permohonan telah berubah.", { status: current });
+	}
+
+	if (action === "cancel" && current === "DILULUSKAN") {
+		// Penyerahan mungkin sudah merekod Barang Keluar tetapi gagal mengemas kini permohonan.
+		const issuedId = await stableId("TXN", `request-issue:${requestId}`);
+		const transactionsData = await getSheetValues(env, env.TRANSACTIONS_SHEET, authorization.googleAccessToken);
+		const issued = rowsToRecords(transactionsData).some((transaction) =>
+			transaction.TRANSACTION_ID === issuedId && String(transaction.STATUS ?? "").trim().toUpperCase() === "SAH");
+		if (issued) {
+			throw new ApiError(409, "REQUEST_STATUS_CONFLICT", "Barang untuk permohonan ini telah dikeluarkan.", { status: current });
+		}
 	}
 
 	const now = malaysiaTimestamp();
@@ -2555,7 +2697,8 @@ async function userListRoute(request: Request, env: Env): Promise<Response> {
 	}
 	const usersData = await getSheetValues(env, env.USERS_SHEET, authorization.googleAccessToken);
 	const statusOrder = new Map([["MENUNGGU", 0], ["AKTIF", 1], ["DIGANTUNG", 2], ["TIDAK_AKTIF", 3], ["DITOLAK", 4]]);
-	const users = rowsToRecords(usersData).map(publicAccessUser).sort((left, right) => {
+	const users = rowsToRecords(usersData).map(publicAccessUser)
+		.filter((user) => user.email && user.status !== REMOVED_USER_STATUS).sort((left, right) => {
 		const statusDifference = (statusOrder.get(left.status) ?? 9) - (statusOrder.get(right.status) ?? 9);
 		return statusDifference || left.nama.localeCompare(right.nama, "ms");
 	});
@@ -3375,6 +3518,23 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 				status: apiError.status,
 			}));
 			return addCorsHeaders(errorResponse(apiError), origin);
+		}
+	}
+
+	if (request.method === "POST" && url.pathname === "/api/users") {
+		try {
+			return addCorsHeaders(await createUserRoute(request, env), origin);
+		} catch (error) {
+			return addCorsHeaders(errorResponse(safeRouteError(error, "Pengguna tidak dapat ditambah.", url.pathname)), origin);
+		}
+	}
+
+	const userRemoveMatch = url.pathname.match(/^\/api\/users\/([^/]+)\/remove$/);
+	if (request.method === "POST" && userRemoveMatch) {
+		try {
+			return addCorsHeaders(await removeUserRoute(request, env, userRemoveMatch[1]), origin);
+		} catch (error) {
+			return addCorsHeaders(errorResponse(safeRouteError(error, "Pengguna tidak dapat dibuang.", url.pathname)), origin);
 		}
 	}
 
