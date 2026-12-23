@@ -561,6 +561,7 @@ function cancellationErrorMessage(status, code) {
     ROLE_NOT_ALLOWED: "Peranan anda tidak dibenarkan membatalkan transaksi.",
     TRANSACTION_NOT_FOUND: "Transaksi tidak ditemui.",
     TRANSACTION_ALREADY_CANCELLED: "Transaksi ini telah dibatalkan oleh permintaan terdahulu.",
+    INSUFFICIENT_STOCK: "Tidak boleh dibatalkan: sebahagian stok ini telah dikeluarkan. Batalkan Barang Keluar berkaitan dahulu.",
     TRANSACTION_NOT_CANCELLABLE: "Status transaksi ini tidak boleh dibatalkan.",
     CANCELLATION_CONFLICT: "Transaksi berubah ketika pembatalan diproses. Muat semula dan semak statusnya.",
     VALIDATION_ERROR: "Masukkan sebab pembatalan sekurang-kurangnya 5 aksara.",
@@ -1374,6 +1375,7 @@ function userEditControls(user) {
       <input type="text" data-user-reason maxlength="300" placeholder="Sebab perubahan">
     </label>
     <button type="button" class="approve-user" data-user-action="update" data-user-id="${escapeHtml(user.userId)}">Simpan</button>
+    <button type="button" class="reject-user" data-user-action="remove" data-user-id="${escapeHtml(user.userId)}">Buang</button>
   </div>`;
 }
 
@@ -1383,7 +1385,9 @@ function normalizeEmailText(value) {
 
 function userDecisionControls(user, card = false) {
   if (["AKTIF", "DIGANTUNG"].includes(user.status)) return userEditControls(user);
-  if (user.status !== "MENUNGGU") return '<span class="user-decision-complete">Tiada tindakan</span>';
+  if (user.status !== "MENUNGGU") {
+    return `<div class="user-decision-controls"><button type="button" class="reject-user" data-user-action="remove" data-user-id="${escapeHtml(user.userId)}">Buang</button></div>`;
+  }
   const roles = USER_ROLES;
   return `<div class="user-decision-controls">
     <label><span class="sr-only">Peranan untuk ${escapeHtml(user.nama || user.email)}</span>
@@ -1462,6 +1466,11 @@ async function submitUserDecision(button) {
   const record = button.closest(".user-record");
   const role = record?.querySelector("[data-user-role]")?.value || "VIEWER";
   if (action === "update") return submitUserUpdate(button, userId, role, record);
+  if (action === "remove") {
+    const user = loadedUsers.find((candidate) => candidate.userId === userId);
+    if (!user || !window.confirm(`Buang ${user.nama || user.email} (${user.email})?\n\nDia tidak boleh masuk eSTOR lagi. Rekod lama kekal dan dia boleh ditambah semula.`)) return;
+    return submitUserChange(`/api/users/${encodeURIComponent(userId)}/remove`, {}, "Membuang pengguna…", () => "Pengguna telah dibuang.");
+  }
   if (!userId || !["approve", "reject"].includes(action)) return;
   userDecisionSubmitting = true;
   document.querySelectorAll("[data-user-action]").forEach((control) => { control.disabled = true; });
@@ -1505,9 +1514,64 @@ function registerExtraView(hash, options) {
 const USER_UPDATE_ERRORS = {
   SELF_UPDATE_NOT_ALLOWED: "Anda tidak boleh menukar peranan atau status sendiri.",
   USER_STATUS_CONFLICT: "Status pengguna telah berubah. Muat semula senarai.",
+  USER_ALREADY_EXISTS: "E-mel ini sudah ada dalam senarai pengguna.",
+  USER_NOT_FOUND: "Pengguna tidak ditemui. Muat semula senarai.",
   VALIDATION_ERROR: "Isi sebab perubahan (sekurang-kurangnya 3 aksara).",
   ROLE_NOT_ALLOWED: "Hanya SUPER_ADMIN boleh mengurus pengguna."
 };
+
+async function submitUserChange(path, body, loadingText, successText) {
+  if (userDecisionSubmitting || !canManageUsers() || !currentSession?.access_token) return false;
+  userDecisionSubmitting = true;
+  const controls = () => document.querySelectorAll("[data-user-action], #addUserSubmit");
+  controls().forEach((control) => { control.disabled = true; });
+  setUserManagementState("loading", loadingText);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${currentSession.access_token}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      showAccessGate("Sesi anda telah tamat. Log keluar dan masuk semula.", "logout");
+      return false;
+    }
+    if (!response.ok || data.success !== true) {
+      setUserManagementState("error", USER_UPDATE_ERRORS[data.error] || "Perubahan tidak dapat disahkan. Muat semula senarai dan semak dahulu.", true);
+      return false;
+    }
+    await refreshUsersData();
+    setUserManagementState("success", successText(data));
+    return true;
+  } catch {
+    setUserManagementState("error", "Perubahan tidak dapat disahkan. Muat semula senarai dan semak dahulu.", true);
+    return false;
+  } finally {
+    userDecisionSubmitting = false;
+    controls().forEach((control) => { control.disabled = false; });
+  }
+}
+
+async function submitAddUser(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const nama = document.getElementById("addUserName").value.trim();
+  const email = normalizeEmailText(document.getElementById("addUserEmail").value);
+  const role = document.getElementById("addUserRole").value;
+  if (nama.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    setUserManagementState("error", "Isi nama dan e-mel Google yang betul.");
+    return;
+  }
+  const saved = await submitUserChange("/api/users", { nama, email, role }, "Menambah pengguna…", (data) =>
+    data.notification?.sent ? `${nama} ditambah dan e-mel makluman dihantar.` : `${nama} ditambah. E-mel makluman tidak dihantar, sila beritahu sendiri.`);
+  if (saved) form.reset();
+}
+document.getElementById("addUserForm").addEventListener("submit", submitAddUser);
 
 async function submitUserUpdate(button, userId, role, record) {
   const status = record?.querySelector("[data-user-status]")?.value || "AKTIF";

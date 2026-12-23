@@ -808,3 +808,11 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 @media (max-width: 560px) {
   .staff-view #stok-semasa .estor-table :is(th, td):nth-child(3):not([colspan]) { display: none; }
 }
+
+/* Pengguna: butang Simpan dan Buang sentiasa kelihatan. */
+.register-table.user-table { min-width: 0; }
+.register-table.user-table td { white-space: normal; }
+.user-table .user-decision-controls { flex-wrap: wrap; min-width: 0; }
+.user-table .user-edit-controls [data-user-reason] { width: 150px; }
+.add-user-card h2 { margin: 0 0 10px; }
+.add-user-card > p { margin: 10px 0 0; }
