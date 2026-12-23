@@ -755,7 +755,7 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 .estor-button:disabled { opacity: .55; cursor: not-allowed; }
 .estor-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
 .estor-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.estor-table th, .estor-table td { padding: 8px 9px; white-space: normal; overflow-wrap: anywhere; border-bottom: 1px solid #eadfd3; text-align: left; vertical-align: top; }
+.estor-table th, .estor-table td { padding: 8px 9px; white-space: normal; overflow-wrap: break-word; border-bottom: 1px solid #eadfd3; text-align: left; vertical-align: top; }
 .estor-table th { color: var(--muted); font-size: 9px; text-transform: uppercase; }
 .estor-table tr.is-current td { background: #e3edf8; }
 .estor-table td.num, .estor-table th.num { text-align: right; white-space: nowrap; }
@@ -803,10 +803,15 @@ td { padding: 6px; border-top: 1px solid #e7dfd6; white-space: nowrap; }
 .staff-view .staff-hide,
 .staff-view #stok-semasa .estor-table :is(th, td):is(:nth-child(1), :nth-child(6), :nth-child(8)):not([colspan]) { display: none; }
 .staff-view #stok-semasa .estor-clickable tbody tr { cursor: default; }
-.staff-view #stok-semasa .estor-table :is(th, td) { overflow-wrap: normal; word-break: normal; }
-.staff-view #stok-semasa .estor-table td:nth-child(7) { white-space: nowrap; }
-@media (max-width: 560px) {
-  .staff-view #stok-semasa .estor-table :is(th, td):nth-child(3):not([colspan]) { display: none; }
+#stok-semasa .estor-table td:nth-child(7) { white-space: nowrap; }
+/* Telefon (semua peranan): nama, unit, baki dan status sahaja. Butiran penuh bila baris ditekan. */
+@media (max-width: 640px) {
+  #stok-semasa .estor-table :is(th, td):is(:nth-child(1), :nth-child(3), :nth-child(6), :nth-child(8)):not([colspan]) { display: none; }
+}
+
+@media (max-width: 400px) {
+  #stok-semasa .estor-table :is(th, td) { padding-inline: 5px; }
+  #stok-semasa .estor-table th.num { white-space: normal; }
 }
 
 /* Pengguna: butang Simpan dan Buang sentiasa kelihatan. */

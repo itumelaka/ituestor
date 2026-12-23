@@ -2663,6 +2663,16 @@ showView(window.location.hash);
 initializeAuth();
 
 if ("serviceWorker" in navigator) {
+  // Versi baru siap dipasang: muat semula sekali supaya telefon tidak kekal pada paparan lama.
+  // Hanya sejurus selepas dibuka dan tiada borang sedang diisi.
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let updateReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    const typing = [...document.querySelectorAll("main input:not([type=checkbox]), main textarea")].some((field) => field.value.trim());
+    if (!hadController || updateReloaded || typing || performance.now() > 30000) return;
+    updateReloaded = true;
+    window.location.reload();
+  });
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./service-worker.js", { scope: "./" })
       .catch(() => console.warn("Sokongan luar talian tidak dapat dimulakan."));
